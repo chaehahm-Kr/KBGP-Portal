@@ -181,12 +181,33 @@ export default async function AdminProductDetailPage({
   // Fetch change history audit logs
   const changeLogs = await getProductChangeHistory(id);
 
-  // KSN-EVAL-003: Fetch Product Evaluation & read-only Compliance reference via Foundation action
-  const evaluationResult = await adminGetProductEvaluation(id);
-  const initialEvaluationData = evaluationResult.ok ? evaluationResult.data : null;
-  const initialEvaluationError = evaluationResult.ok
-    ? null
-    : { errorCode: evaluationResult.errorCode, error: evaluationResult.error };
+  // KSN-EVAL-003 / KSN-EVAL-005: Fetch Product Evaluation & read-only Compliance reference
+  //   with defensive try/catch so Product Detail remains accessible on unexpected DB errors.
+  let initialEvaluationData = null;
+  let initialEvaluationError: { errorCode: import("@/lib/evaluation/types").EvaluationErrorCode; error: string } | null = null;
+  try {
+    const evaluationResult = await adminGetProductEvaluation(id);
+    if (evaluationResult.ok) {
+      initialEvaluationData = evaluationResult.data;
+    } else {
+      console.error(
+        "[KSN-EVAL] Admin product detail evaluation load error:",
+        id,
+        evaluationResult.errorCode,
+        evaluationResult.error
+      );
+      initialEvaluationError = {
+        errorCode: evaluationResult.errorCode,
+        error: evaluationResult.error,
+      };
+    }
+  } catch (err) {
+    console.error("[KSN-EVAL] Admin product detail evaluation unexpected error:", id, err);
+    initialEvaluationError = {
+      errorCode: "DATABASE_ERROR",
+      error: "상품 평가 데이터를 불러오는 중 오류가 발생했습니다.",
+    };
+  }
 
   return (
     <ProductOverrideTabs

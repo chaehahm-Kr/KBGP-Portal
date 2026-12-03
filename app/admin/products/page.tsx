@@ -75,8 +75,10 @@ export default async function AdminProductsPage() {
     console.error("Admin products categoryCompletions error:", err);
   }
 
-  // 7. KSN-EVAL-004: Batch-fetch Evaluation summaries (zero N+1 queries)
+  // 7. KSN-EVAL-004 / KSN-EVAL-005: Batch-fetch Evaluation summaries (zero N+1 queries)
+  //    with explicit non-blocking error visibility if batch load fails.
   let evaluationSummaries: Record<string, ProductListingEvaluationSummary> = {};
+  let evaluationLoadError: string | null = null;
   try {
     const productIds = (products ?? []).map((p) => p.id);
     if (productIds.length > 0) {
@@ -84,11 +86,19 @@ export default async function AdminProductsPage() {
       if (evalRes.ok) {
         evaluationSummaries = evalRes.data;
       } else {
-        console.error("Admin products evaluation batch error:", evalRes.error);
+        console.error(
+          "[KSN-EVAL] Admin products evaluation batch error:",
+          evalRes.errorCode,
+          evalRes.error
+        );
+        evaluationLoadError =
+          "상품 평가 데이터를 불러오지 못했습니다. 기존 상품 목록은 정상 이용할 수 있으며, 잠시 후 새로고침해 주세요.";
       }
     }
   } catch (err) {
-    console.error("Admin products evaluation batch unexpected error:", err);
+    console.error("[KSN-EVAL] Admin products evaluation batch unexpected error:", err);
+    evaluationLoadError =
+      "상품 평가 데이터를 불러오는 중 일시적인 오류가 발생했습니다. 기존 상품 목록은 정상 이용할 수 있습니다.";
   }
 
   const resolvedProducts = await Promise.all(
@@ -186,8 +196,9 @@ export default async function AdminProductsPage() {
           completeness_rate: catCompletion?.completionPercent ?? 0,
           category_completion: catCompletion,
           admin_read_at: (p as any).admin_read_at || null,
-          evaluation:
-            evaluationSummaries[p.id] ?? toProductListingEvaluationSummary(p.id, null),
+          evaluation: evaluationLoadError
+            ? null
+            : (evaluationSummaries[p.id] ?? toProductListingEvaluationSummary(p.id, null)),
         };
       } catch (prodErr) {
         console.error("Error resolving product for admin list:", p?.id, prodErr);
@@ -223,12 +234,18 @@ export default async function AdminProductsPage() {
           completeness_rate: 0,
           category_completion: null,
           admin_read_at: (p as any)?.admin_read_at || null,
-          evaluation:
-            evaluationSummaries[p.id] ?? toProductListingEvaluationSummary(p.id, null),
+          evaluation: evaluationLoadError
+            ? null
+            : (evaluationSummaries[p.id] ?? toProductListingEvaluationSummary(p.id, null)),
         };
       }
     })
   );
 
-  return <AdminProductsList initialProducts={resolvedProducts} />;
+  return (
+    <AdminProductsList
+      initialProducts={resolvedProducts}
+      evaluationLoadError={evaluationLoadError}
+    />
+  );
 }

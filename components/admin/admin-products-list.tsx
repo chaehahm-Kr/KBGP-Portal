@@ -250,6 +250,7 @@ export function filterAndSortAdminProducts(
 
 interface AdminProductsListProps {
   initialProducts: AdminProductItem[];
+  evaluationLoadError?: string | null;
 }
 
 // 6. 권장 배지/드롭다운 색상 맵
@@ -281,7 +282,10 @@ const TRADING_LABELS: Record<string, string> = {
   historical: "운영 종료",
 };
 
-export function AdminProductsList({ initialProducts }: AdminProductsListProps) {
+export function AdminProductsList({
+  initialProducts,
+  evaluationLoadError = null,
+}: AdminProductsListProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const paramBrandId = searchParams.get("brand_id") || searchParams.get("brandId") || "";
@@ -794,6 +798,27 @@ export function AdminProductsList({ initialProducts }: AdminProductsListProps) {
         </div>
       )}
 
+      {/* Non-blocking Evaluation Load Error Banner (KSN-EVAL-005) */}
+      {evaluationLoadError && (
+        <div
+          role="alert"
+          data-testid="evaluation-load-error-banner"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-200"
+        >
+          <div className="flex items-center gap-2">
+            <span className="font-bold">⚠️ Evaluation 데이터 로드 오류:</span>
+            <span>{evaluationLoadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => router.refresh()}
+            className="rounded-md border border-amber-400/70 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100 dark:hover:bg-amber-900/60 transition-colors"
+          >
+            다시 불러오기
+          </button>
+        </div>
+      )}
+
       {/* Products Table Card */}
       <div className="rounded-xl border border-zinc-200 bg-white overflow-hidden shadow-sm dark:border-zinc-800 dark:bg-zinc-900 w-full max-w-full">
         <div className="overflow-x-auto w-full max-w-full">
@@ -1001,7 +1026,15 @@ export function AdminProductsList({ initialProducts }: AdminProductsListProps) {
 
                     {/* ②-1 Evaluation 점수 / 상태 */}
                     <td className="px-3.5 py-3 align-middle min-w-[95px] whitespace-nowrap text-center">
-                      {evalDisplay.isCompleted ? (
+                      {evaluationLoadError && !product.evaluation ? (
+                        <span
+                          data-testid={`evaluation-error-${product.id}`}
+                          className="inline-flex items-center rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-300 select-none"
+                          title="평가 데이터를 불러오지 못했습니다"
+                        >
+                          불러오기 실패
+                        </span>
+                      ) : evalDisplay.isCompleted ? (
                         <Link
                           href={evalDisplay.deepLinkHref}
                           data-testid={`evaluation-score-${product.id}`}
