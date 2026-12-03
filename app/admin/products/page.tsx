@@ -7,6 +7,9 @@ import { evaluateProductRegistrationStatus } from "@/lib/product/registration-st
 import { getBatchProductCategoryCompletions } from "@/lib/product/attribute-completion";
 import { resolveEffectiveSku } from "@/lib/product/types";
 import { resolveProductName } from "@/lib/product/name-resolver";
+import { adminGetBatchProductEvaluations } from "@/lib/evaluation/actions";
+import { toProductListingEvaluationSummary } from "@/lib/evaluation/scoring";
+import type { ProductListingEvaluationSummary } from "@/lib/evaluation/types";
 
 export const metadata: Metadata = {
   title: "제품 관리 | K SELECT NETWORK 어드민",
@@ -70,6 +73,22 @@ export default async function AdminProductsPage() {
     );
   } catch (err) {
     console.error("Admin products categoryCompletions error:", err);
+  }
+
+  // 7. KSN-EVAL-004: Batch-fetch Evaluation summaries (zero N+1 queries)
+  let evaluationSummaries: Record<string, ProductListingEvaluationSummary> = {};
+  try {
+    const productIds = (products ?? []).map((p) => p.id);
+    if (productIds.length > 0) {
+      const evalRes = await adminGetBatchProductEvaluations(productIds);
+      if (evalRes.ok) {
+        evaluationSummaries = evalRes.data;
+      } else {
+        console.error("Admin products evaluation batch error:", evalRes.error);
+      }
+    }
+  } catch (err) {
+    console.error("Admin products evaluation batch unexpected error:", err);
   }
 
   const resolvedProducts = await Promise.all(
@@ -167,6 +186,8 @@ export default async function AdminProductsPage() {
           completeness_rate: catCompletion?.completionPercent ?? 0,
           category_completion: catCompletion,
           admin_read_at: (p as any).admin_read_at || null,
+          evaluation:
+            evaluationSummaries[p.id] ?? toProductListingEvaluationSummary(p.id, null),
         };
       } catch (prodErr) {
         console.error("Error resolving product for admin list:", p?.id, prodErr);
@@ -202,6 +223,8 @@ export default async function AdminProductsPage() {
           completeness_rate: 0,
           category_completion: null,
           admin_read_at: (p as any)?.admin_read_at || null,
+          evaluation:
+            evaluationSummaries[p.id] ?? toProductListingEvaluationSummary(p.id, null),
         };
       }
     })
