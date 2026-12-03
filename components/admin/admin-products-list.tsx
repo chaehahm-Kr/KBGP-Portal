@@ -316,6 +316,39 @@ export function AdminProductsList({
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
+  // KSN-EVAL-007: SKU click-to-copy feedback state
+  const [copiedSkuKey, setCopiedSkuKey] = useState<string | null>(null);
+
+  const handleCopySku = async (
+    e: React.MouseEvent,
+    key: string,
+    skuValue: string
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!skuValue) return;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(skuValue);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = skuValue;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopiedSkuKey(key);
+      window.setTimeout(() => {
+        setCopiedSkuKey((prev) => (prev === key ? null : prev));
+      }, 1600);
+    } catch {
+      // Ignore clipboard permission errors gracefully
+    }
+  };
+
   // Sync initialProducts props from server to local state
   useEffect(() => {
     setProducts(initialProducts);
@@ -840,10 +873,9 @@ export function AdminProductsList({
                   />
                 </th>
                 <th className="w-10 px-1 py-2.5 whitespace-nowrap text-center">사진</th>
-                <th className="px-1 py-2.5 whitespace-nowrap">Letusto SKU</th>
-                <th className="px-1 py-2.5 whitespace-nowrap">브랜드 SKU</th>
+                <th className="px-1.5 py-2.5 whitespace-nowrap min-w-[120px]">Letusto SKU</th>
+                <th className="px-1.5 py-2.5 whitespace-nowrap min-w-[116px]">브랜드 SKU</th>
                 <th className="px-1.5 py-2.5 whitespace-nowrap min-w-[125px]">제품명</th>
-                <th className="px-1 py-2.5 whitespace-nowrap">회사명</th>
                 <th className="px-1 py-2.5 whitespace-nowrap">브랜드</th>
                 <th className="px-1 py-2.5 whitespace-nowrap">속성 완성도</th>
                 <th className="px-1 py-2.5 whitespace-nowrap">등록 상태</th>
@@ -896,32 +928,82 @@ export function AdminProductsList({
                       )}
                     </td>
 
-                    {/* Letusto SKU */}
-                    <td
-                      className="px-1 py-2.5 align-middle font-mono text-[11px] font-bold text-zinc-955 dark:text-white whitespace-nowrap"
-                      title={product.letusto_sku || "지정 대기 중"}
-                    >
-                      <span className="block max-w-[74px] truncate">
-                        {product.letusto_sku || (
-                          <span className="text-zinc-350 dark:text-zinc-650 italic font-sans font-normal">대기 중</span>
-                        )}
-                      </span>
+                    {/* Letusto SKU (KSN-EVAL-007: Expanded width + hover full value + click-to-copy) */}
+                    <td className="px-1.5 py-2.5 align-middle font-mono text-[11px] font-bold text-zinc-955 dark:text-white whitespace-nowrap min-w-[120px]">
+                      {product.letusto_sku ? (
+                        <button
+                          type="button"
+                          onClick={(e) => handleCopySku(e, `${product.id}:letusto`, product.letusto_sku!)}
+                          data-testid={`copy-letusto-sku-${product.id}`}
+                          title={`${product.letusto_sku} (클릭하여 복사)`}
+                          className="group/sku inline-flex items-center gap-1 max-w-[144px] rounded px-1 py-0.5 -mx-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer text-left"
+                        >
+                          <span className="truncate">{product.letusto_sku}</span>
+                          {copiedSkuKey === `${product.id}:letusto` ? (
+                            <span
+                              data-testid={`copied-letusto-sku-${product.id}`}
+                              className="shrink-0 rounded bg-emerald-100 dark:bg-emerald-950/60 px-1 py-0.5 text-[9px] font-sans font-bold text-emerald-700 dark:text-emerald-300"
+                            >
+                              복사됨
+                            </span>
+                          ) : (
+                            <svg
+                              className="h-3 w-3 shrink-0 text-zinc-400 opacity-50 group-hover/sku:opacity-100 group-hover/sku:text-zinc-700 dark:group-hover/sku:text-zinc-200 transition-opacity"
+                              fill="none"
+                              viewBox="0 0 24 24"
+                              stroke="currentColor"
+                              strokeWidth={2}
+                              aria-hidden="true"
+                            >
+                              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                            </svg>
+                          )}
+                        </button>
+                      ) : (
+                        <span className="text-zinc-350 dark:text-zinc-650 italic font-sans font-normal">대기 중</span>
+                      )}
                     </td>
 
-                    {/* Manufacture SKU */}
-                    <td
-                      className="px-1 py-2.5 align-middle font-mono text-[11px] font-semibold text-zinc-900 dark:text-white whitespace-nowrap"
-                      title={product.display_manufacture_sku || "미입력"}
-                    >
-                      <span className="block max-w-[72px] truncate">
-                        {product.display_manufacture_sku || (
-                          <span className="text-zinc-350 dark:text-zinc-650 italic">미입력</span>
-                        )}
-                      </span>
+                    {/* Brand SKU (KSN-EVAL-007: Expanded width + hover full value + click-to-copy) */}
+                    <td className="px-1.5 py-2.5 align-middle font-mono text-[11px] font-semibold text-zinc-900 dark:text-white whitespace-nowrap min-w-[116px]">
+                      {product.display_manufacture_sku ? (
+                        <button
+                          type="button"
+                          onClick={(e) => handleCopySku(e, `${product.id}:brand`, product.display_manufacture_sku!)}
+                          data-testid={`copy-brand-sku-${product.id}`}
+                          title={`${product.display_manufacture_sku} (클릭하여 복사)`}
+                          className="group/sku inline-flex items-center gap-1 max-w-[140px] rounded px-1 py-0.5 -mx-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer text-left"
+                        >
+                          <span className="truncate">{product.display_manufacture_sku}</span>
+                          {copiedSkuKey === `${product.id}:brand` ? (
+                            <span
+                              data-testid={`copied-brand-sku-${product.id}`}
+                              className="shrink-0 rounded bg-emerald-100 dark:bg-emerald-950/60 px-1 py-0.5 text-[9px] font-sans font-bold text-emerald-700 dark:text-emerald-300"
+                            >
+                              복사됨
+                            </span>
+                          ) : (
+                            <svg
+                              className="h-3 w-3 shrink-0 text-zinc-400 opacity-50 group-hover/sku:opacity-100 group-hover/sku:text-zinc-700 dark:group-hover/sku:text-zinc-200 transition-opacity"
+                              fill="none"
+                              viewBox="0 0 24 24"
+                              stroke="currentColor"
+                              strokeWidth={2}
+                              aria-hidden="true"
+                            >
+                              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                            </svg>
+                          )}
+                        </button>
+                      ) : (
+                        <span className="text-zinc-350 dark:text-zinc-650 italic">미입력</span>
+                      )}
                     </td>
 
-                    {/* Product Name (max 2 lines) */}
-                    <td className="px-1.5 py-2.5 align-middle font-bold text-zinc-900 dark:text-white min-w-[125px] max-w-[180px]">
+                    {/* Product Name (max 2 lines, compact width so SKUs stay readable) */}
+                    <td className="px-1.5 py-2.5 align-middle font-bold text-zinc-900 dark:text-white min-w-[125px] max-w-[165px]">
                       <div className="flex flex-col gap-0.5">
                         <div className="flex items-start gap-1">
                           {!product.admin_read_at && <NewBadge />}
@@ -935,7 +1017,7 @@ export function AdminProductsList({
                         </div>
                         {product.category_code && product.category_full_path ? (
                           <span
-                            className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400 block leading-tight truncate max-w-[155px]"
+                            className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400 block leading-tight truncate max-w-[150px]"
                             title={product.category_full_path}
                           >
                             {product.category_full_path}
@@ -951,22 +1033,11 @@ export function AdminProductsList({
                       </div>
                     </td>
 
-                    {/* Company Name */}
-                    <td className="px-1 py-2.5 align-middle text-zinc-600 dark:text-zinc-355 font-medium whitespace-nowrap">
-                      <Link
-                        href={`/admin/companies/${product.company_id}`}
-                        className="hover:underline hover:text-zinc-950 dark:hover:text-white cursor-pointer transition-colors block max-w-[66px] truncate"
-                        title={product.companyName}
-                      >
-                        {product.companyName}
-                      </Link>
-                    </td>
-
                     {/* Brand Name */}
                     <td className="px-1 py-2.5 align-middle text-zinc-600 dark:text-zinc-300 font-medium whitespace-nowrap">
                       <Link
                         href={`/admin/brands?search=${encodeURIComponent(product.brandName)}`}
-                        className="hover:underline hover:text-zinc-950 dark:hover:text-white cursor-pointer transition-colors block max-w-[64px] truncate"
+                        className="hover:underline hover:text-zinc-950 dark:hover:text-white cursor-pointer transition-colors block max-w-[66px] truncate"
                         title={product.brandName}
                       >
                         {product.brandName}
@@ -1144,7 +1215,7 @@ export function AdminProductsList({
               {filteredProducts.length === 0 && (
                 <tr>
                   <td
-                    colSpan={14}
+                    colSpan={13}
                     className="px-6 py-12 text-center text-zinc-400 dark:text-zinc-500"
                   >
                     일치하는 등록 제품이 존재하지 않습니다.
