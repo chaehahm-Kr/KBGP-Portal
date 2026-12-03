@@ -6,6 +6,7 @@ import { getSignedFileUrl } from "@/lib/files/storage";
 import { ProductOverrideTabs } from "@/components/admin/product-override-tabs";
 import type { Product, ProductVideo } from "@/lib/product/types";
 import { adminGetProductCuration, getProductChangeHistory } from "@/lib/product/admin-actions";
+import { adminGetProductEvaluation } from "@/lib/evaluation/actions";
 import { getProductCategoryCompletion } from "@/lib/product/attribute-completion";
 import { markAdminItemAsRead } from "@/lib/notifications/admin-read-state";
 
@@ -180,6 +181,13 @@ export default async function AdminProductDetailPage({
   // Fetch change history audit logs
   const changeLogs = await getProductChangeHistory(id);
 
+  // KSN-EVAL-003: Fetch Product Evaluation & read-only Compliance reference via Foundation action
+  const evaluationResult = await adminGetProductEvaluation(id);
+  const initialEvaluationData = evaluationResult.ok ? evaluationResult.data : null;
+  const initialEvaluationError = evaluationResult.ok
+    ? null
+    : { errorCode: evaluationResult.errorCode, error: evaluationResult.error };
+
   return (
     <ProductOverrideTabs
       product={product as unknown as Product}
@@ -204,6 +212,8 @@ export default async function AdminProductDetailPage({
       activeSuppliers={activeSuppliers}
       mappedSupplierIds={mappedSupplierIds}
       changeLogs={changeLogs}
+      initialEvaluationData={initialEvaluationData}
+      initialEvaluationError={initialEvaluationError}
     />
   );
 }

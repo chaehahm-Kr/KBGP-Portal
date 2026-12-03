@@ -39,6 +39,12 @@ import { CategoryAttributeForm, type CategoryAttributeFormHandle, type CategoryC
 import { ProductRegulatoryComplianceTab } from "@/components/product/product-regulatory-compliance-tab";
 import { isComplianceV1Enabled } from "@/lib/compliance/v1-feature-gate";
 import { ProductChangeHistoryTab } from "@/components/product/product-change-history-tab";
+import { ProductEvaluationTab } from "@/components/admin/products/product-evaluation-tab";
+import {
+  EVALUATION_TAB_QUERY,
+  type EvaluationErrorCode,
+  type GetProductEvaluationResponse,
+} from "@/lib/evaluation/types";
 import type { ProductChangeLogItem } from "@/lib/product/audit";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { evaluateProductRegistrationStatus, type MissingFieldItem } from "@/lib/product/registration-status";
@@ -90,6 +96,8 @@ interface ProductOverrideTabsProps {
   mappedSupplierIds?: string[];
   changeLogs?: ProductChangeLogItem[];
   companyId?: string;
+  initialEvaluationData?: GetProductEvaluationResponse | null;
+  initialEvaluationError?: { errorCode: EvaluationErrorCode; error: string } | null;
 }
 
 export function ProductOverrideTabs({
@@ -116,14 +124,30 @@ export function ProductOverrideTabs({
   mappedSupplierIds = [],
   changeLogs = [],
   companyId,
+  initialEvaluationData = null,
+  initialEvaluationError = null,
 }: ProductOverrideTabsProps) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const tabQuery = searchParams.get("tab");
   const initialTab = (tabQuery === "category" || tabQuery === "category_attributes") 
     ? "category_attributes" 
-    : (tabQuery && ["basic", "price", "logistics", "media", "certs", "curation", "history"].includes(tabQuery) ? tabQuery : "basic");
-  const [activeTab, setActiveTab] = useState<"basic" | "category_attributes" | "price" | "logistics" | "media" | "certs" | "curation" | "history">(initialTab as any);
+    : (tabQuery && ["basic", "price", "logistics", "media", "certs", "curation", EVALUATION_TAB_QUERY, "history"].includes(tabQuery) ? tabQuery : "basic");
+  const [activeTab, setActiveTab] = useState<"basic" | "category_attributes" | "price" | "logistics" | "media" | "certs" | "curation" | "evaluation" | "history">(initialTab as any);
+  const [isEvaluationDirty, setIsEvaluationDirty] = useState(false);
+
+  useEffect(() => {
+    if (!tabQuery) return;
+    if (tabQuery === "category" || tabQuery === "category_attributes") {
+      setActiveTab("category_attributes");
+    } else if (
+      ["basic", "price", "logistics", "media", "certs", "curation", EVALUATION_TAB_QUERY, "history"].includes(
+        tabQuery
+      )
+    ) {
+      setActiveTab(tabQuery as any);
+    }
+  }, [tabQuery]);
 
   // KSN-CMP-004: Product Manufacturing Facilities State
   const effectiveCompanyId = product.company_id || (product as any).brands?.company_id || companyId || "";
@@ -1592,7 +1616,7 @@ export function ProductOverrideTabs({
       )}
 
       {/* Tabs list */}
-      <div className="flex border-b border-zinc-200 dark:border-zinc-800">
+      <div className="flex overflow-x-auto border-b border-zinc-200 dark:border-zinc-800">
         <button
           onClick={() => setActiveTab("basic")}
           className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer ${
@@ -1692,7 +1716,7 @@ export function ProductOverrideTabs({
         </button>
         <button
           onClick={() => setActiveTab("curation")}
-          className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer ${
+          className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer whitespace-nowrap ${
             activeTab === "curation"
               ? "border-zinc-950 text-zinc-955 dark:border-white dark:text-white"
               : "border-transparent text-zinc-400 hover:text-zinc-650"
@@ -1702,6 +1726,22 @@ export function ProductOverrideTabs({
             큐레이션 (Curation)
             {isCurationDirty && (
               <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shadow-sm" title="저장되지 않은 변경사항" />
+            )}
+          </span>
+        </button>
+        <button
+          onClick={() => setActiveTab("evaluation")}
+          data-testid="product-detail-tab-evaluation"
+          className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer whitespace-nowrap ${
+            activeTab === "evaluation"
+              ? "border-zinc-950 text-zinc-955 dark:border-white dark:text-white"
+              : "border-transparent text-zinc-400 hover:text-zinc-650"
+          }`}
+        >
+          <span className="flex items-center gap-1.5">
+            평가 (Evaluation)
+            {isEvaluationDirty && (
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shadow-sm" title="저장되지 않은 평가 변경사항" />
             )}
           </span>
         </button>
@@ -4021,6 +4061,19 @@ export function ProductOverrideTabs({
           </div>
         )}
 
+        {/* Evaluation Tab (KSN-EVAL-003) */}
+        {activeTab === "evaluation" && (
+          <div className="space-y-6">
+            <ProductEvaluationTab
+              productId={product.id}
+              initialData={initialEvaluationData}
+              initialLoadError={initialEvaluationError}
+              onDirtyChange={setIsEvaluationDirty}
+              onOpenComplianceTab={() => setActiveTab("certs")}
+            />
+          </div>
+        )}
+
         {/* History / Audit Log Tab */}
         {activeTab === "history" && (
           <div className="space-y-6">
@@ -4029,24 +4082,26 @@ export function ProductOverrideTabs({
         )}
       </div>
 
-      {/* Bottom Save Button Row */}
-      <div className="flex items-center justify-between pt-4 border-t border-zinc-200 dark:border-zinc-800">
-        <div>
-          {isAnyDirty && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 border border-amber-200 dark:border-amber-800/80">
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-              <span>저장되지 않은 변경사항이 있습니다.</span>
-            </span>
-          )}
+      {/* Bottom Save Button Row (Product Overrides — hidden on independent Evaluation tab) */}
+      {activeTab !== "evaluation" && (
+        <div className="flex items-center justify-between pt-4 border-t border-zinc-200 dark:border-zinc-800">
+          <div>
+            {isAnyDirty && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 border border-amber-200 dark:border-amber-800/80">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                <span>저장되지 않은 변경사항이 있습니다.</span>
+              </span>
+            )}
+          </div>
+          <button
+            onClick={handleSaveClick}
+            disabled={isPending}
+            className="rounded bg-zinc-950 px-6 py-2.5 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 transition-colors shadow-md cursor-pointer flex items-center gap-1.5"
+          >
+            {isPending ? "저장 중..." : "변경사항 저장"}
+          </button>
         </div>
-        <button
-          onClick={handleSaveClick}
-          disabled={isPending}
-          className="rounded bg-zinc-950 px-6 py-2.5 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 transition-colors shadow-md cursor-pointer flex items-center gap-1.5"
-        >
-          {isPending ? "저장 중..." : "변경사항 저장"}
-        </button>
-      </div>
+      )}
 
       {/* ADM-PROD-001: Delete Product Confirmation Modal */}
       {isDeleteModalOpen && (
