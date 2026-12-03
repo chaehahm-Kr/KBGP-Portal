@@ -508,7 +508,10 @@ export function AdminProductsList({
           {dateStr || "-"}
         </span>
         {(userName || sourceLabel) && (
-          <span className="text-[10px] text-zinc-450 dark:text-zinc-500 truncate max-w-[130px] pt-0.5">
+          <span
+            title={`${userName}${sourceLabel ? ` (${sourceLabel})` : ""}`}
+            className="text-[10px] text-zinc-450 dark:text-zinc-500 truncate max-w-[76px] pt-0.5"
+          >
             {userName} {sourceLabel ? <span className="text-zinc-400">({sourceLabel})</span> : ""}
           </span>
         )}
@@ -895,26 +898,30 @@ export function AdminProductsList({
 
                     {/* Letusto SKU */}
                     <td
-                      className="px-2 py-2.5 align-middle font-mono text-[11px] font-bold text-zinc-955 dark:text-white whitespace-nowrap max-w-[92px] truncate"
+                      className="px-1.5 py-2.5 align-middle font-mono text-[11px] font-bold text-zinc-955 dark:text-white whitespace-nowrap"
                       title={product.letusto_sku || "지정 대기 중"}
                     >
-                      {product.letusto_sku || (
-                        <span className="text-zinc-350 dark:text-zinc-650 italic font-sans font-normal">대기 중</span>
-                      )}
+                      <span className="block max-w-[80px] truncate">
+                        {product.letusto_sku || (
+                          <span className="text-zinc-350 dark:text-zinc-650 italic font-sans font-normal">대기 중</span>
+                        )}
+                      </span>
                     </td>
 
                     {/* Manufacture SKU */}
                     <td
-                      className="px-2 py-2.5 align-middle font-mono text-[11px] font-semibold text-zinc-900 dark:text-white whitespace-nowrap max-w-[88px] truncate"
+                      className="px-1.5 py-2.5 align-middle font-mono text-[11px] font-semibold text-zinc-900 dark:text-white whitespace-nowrap"
                       title={product.display_manufacture_sku || "미입력"}
                     >
-                      {product.display_manufacture_sku || (
-                        <span className="text-zinc-350 dark:text-zinc-650 italic">미입력</span>
-                      )}
+                      <span className="block max-w-[78px] truncate">
+                        {product.display_manufacture_sku || (
+                          <span className="text-zinc-350 dark:text-zinc-650 italic">미입력</span>
+                        )}
+                      </span>
                     </td>
 
                     {/* Product Name (max 2 lines) */}
-                    <td className="px-2 py-2.5 align-middle font-bold text-zinc-900 dark:text-white min-w-[140px] max-w-[220px]">
+                    <td className="px-1.5 py-2.5 align-middle font-bold text-zinc-900 dark:text-white min-w-[130px] max-w-[190px]">
                       <div className="flex flex-col gap-0.5">
                         <div className="flex items-start gap-1">
                           {!product.admin_read_at && <NewBadge />}
@@ -928,7 +935,7 @@ export function AdminProductsList({
                         </div>
                         {product.category_code && product.category_full_path ? (
                           <span
-                            className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400 block leading-tight truncate"
+                            className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400 block leading-tight truncate max-w-[170px]"
                             title={product.category_full_path}
                           >
                             {product.category_full_path}
@@ -945,10 +952,10 @@ export function AdminProductsList({
                     </td>
 
                     {/* Company Name */}
-                    <td className="px-2 py-2.5 align-middle text-zinc-600 dark:text-zinc-355 font-medium whitespace-nowrap max-w-[84px] truncate">
+                    <td className="px-1.5 py-2.5 align-middle text-zinc-600 dark:text-zinc-355 font-medium whitespace-nowrap">
                       <Link
                         href={`/admin/companies/${product.company_id}`}
-                        className="hover:underline hover:text-zinc-950 dark:hover:text-white cursor-pointer transition-colors block truncate"
+                        className="hover:underline hover:text-zinc-950 dark:hover:text-white cursor-pointer transition-colors block max-w-[72px] truncate"
                         title={product.companyName}
                       >
                         {product.companyName}
@@ -956,10 +963,10 @@ export function AdminProductsList({
                     </td>
 
                     {/* Brand Name */}
-                    <td className="px-2 py-2.5 align-middle text-zinc-600 dark:text-zinc-300 font-medium whitespace-nowrap max-w-[80px] truncate">
+                    <td className="px-1.5 py-2.5 align-middle text-zinc-600 dark:text-zinc-300 font-medium whitespace-nowrap">
                       <Link
                         href={`/admin/brands?search=${encodeURIComponent(product.brandName)}`}
-                        className="hover:underline hover:text-zinc-950 dark:hover:text-white cursor-pointer transition-colors block truncate"
+                        className="hover:underline hover:text-zinc-950 dark:hover:text-white cursor-pointer transition-colors block max-w-[68px] truncate"
                         title={product.brandName}
                       >
                         {product.brandName}
