@@ -828,7 +828,7 @@ export function AdminProductsList({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-zinc-200 bg-zinc-50/50 text-zinc-500 font-bold dark:border-zinc-800 dark:bg-zinc-900/50 whitespace-nowrap text-[11px]">
-                <th className="w-8 px-1.5 py-2.5 text-center">
+                <th className="w-7 px-1 py-2.5 text-center">
                   <input
                     type="checkbox"
                     checked={isAllSelected}
@@ -839,19 +839,19 @@ export function AdminProductsList({
                     className="h-3.5 w-3.5 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 cursor-pointer"
                   />
                 </th>
-                <th className="w-11 px-1.5 py-2.5 whitespace-nowrap text-center">사진</th>
-                <th className="px-2 py-2.5 whitespace-nowrap w-[86px]">Letusto SKU</th>
-                <th className="px-2 py-2.5 whitespace-nowrap w-[82px]">브랜드 SKU</th>
-                <th className="px-2 py-2.5 whitespace-nowrap min-w-[140px]">제품명</th>
-                <th className="px-2 py-2.5 whitespace-nowrap w-[76px]">회사명</th>
-                <th className="px-2 py-2.5 whitespace-nowrap w-[72px]">브랜드</th>
-                <th className="px-1.5 py-2.5 whitespace-nowrap w-[68px]">속성 완성도</th>
-                <th className="px-2 py-2.5 whitespace-nowrap w-[72px]">등록 상태</th>
-                <th className="px-2 py-2.5 whitespace-nowrap w-[76px]">선정 상태</th>
-                <th className="px-1.5 py-2.5 whitespace-nowrap w-[64px] text-center">Evaluation</th>
-                <th className="px-2 py-2.5 whitespace-nowrap w-[78px]">운영 상태</th>
-                <th className="px-2 py-2.5 whitespace-nowrap w-[74px]">최종 수정</th>
-                <th className="sticky right-0 z-10 bg-zinc-50 dark:bg-zinc-900/95 px-2 py-2.5 whitespace-nowrap text-right w-[64px] shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.05)] dark:shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.3)]">
+                <th className="w-10 px-1 py-2.5 whitespace-nowrap text-center">사진</th>
+                <th className="px-1 py-2.5 whitespace-nowrap">Letusto SKU</th>
+                <th className="px-1 py-2.5 whitespace-nowrap">브랜드 SKU</th>
+                <th className="px-1.5 py-2.5 whitespace-nowrap min-w-[125px]">제품명</th>
+                <th className="px-1 py-2.5 whitespace-nowrap">회사명</th>
+                <th className="px-1 py-2.5 whitespace-nowrap">브랜드</th>
+                <th className="px-1 py-2.5 whitespace-nowrap">속성 완성도</th>
+                <th className="px-1 py-2.5 whitespace-nowrap">등록 상태</th>
+                <th className="px-1 py-2.5 whitespace-nowrap">선정 상태</th>
+                <th className="px-1 py-2.5 whitespace-nowrap text-center">Evaluation</th>
+                <th className="px-1 py-2.5 whitespace-nowrap">운영 상태</th>
+                <th className="px-1 py-2.5 whitespace-nowrap">최종 수정</th>
+                <th className="sticky right-0 z-10 bg-zinc-50 dark:bg-zinc-900/95 px-1.5 py-2.5 whitespace-nowrap text-right shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.05)] dark:shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.3)]">
                   관리
                 </th>
               </tr>
@@ -870,7 +870,7 @@ export function AdminProductsList({
                     }`}
                   >
                     {/* Checkbox Column */}
-                    <td className="w-8 px-1.5 py-2.5 text-center align-middle">
+                    <td className="w-7 px-1 py-2.5 text-center align-middle">
                       <input
                         type="checkbox"
                         checked={isChecked}
@@ -880,9 +880,9 @@ export function AdminProductsList({
                     </td>
 
                     {/* Photo Column */}
-                    <td className="w-11 px-1.5 py-2.5 align-middle text-center">
+                    <td className="w-10 px-1 py-2.5 align-middle text-center">
                       {product.photoUrl ? (
-                        <div className="h-9 w-9 mx-auto rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center p-0.5 shadow-xs overflow-hidden">
+                        <div className="h-8 w-8 mx-auto rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center p-0.5 shadow-xs overflow-hidden">
                           <img
                             src={product.photoUrl}
                             alt={product.display_name}
@@ -890,7 +890,7 @@ export function AdminProductsList({
                           />
                         </div>
                       ) : (
-                        <div className="h-9 w-9 mx-auto rounded-md bg-zinc-100 flex items-center justify-center text-zinc-400 dark:bg-zinc-800 text-[9px] font-bold border border-dashed border-zinc-200 dark:border-zinc-700">
+                        <div className="h-8 w-8 mx-auto rounded-md bg-zinc-100 flex items-center justify-center text-zinc-400 dark:bg-zinc-800 text-[9px] font-bold border border-dashed border-zinc-200 dark:border-zinc-700">
                           No Pic
                         </div>
                       )}
@@ -898,10 +898,10 @@ export function AdminProductsList({
 
                     {/* Letusto SKU */}
                     <td
-                      className="px-1.5 py-2.5 align-middle font-mono text-[11px] font-bold text-zinc-955 dark:text-white whitespace-nowrap"
+                      className="px-1 py-2.5 align-middle font-mono text-[11px] font-bold text-zinc-955 dark:text-white whitespace-nowrap"
                       title={product.letusto_sku || "지정 대기 중"}
                     >
-                      <span className="block max-w-[80px] truncate">
+                      <span className="block max-w-[74px] truncate">
                         {product.letusto_sku || (
                           <span className="text-zinc-350 dark:text-zinc-650 italic font-sans font-normal">대기 중</span>
                         )}
@@ -910,10 +910,10 @@ export function AdminProductsList({
 
                     {/* Manufacture SKU */}
                     <td
-                      className="px-1.5 py-2.5 align-middle font-mono text-[11px] font-semibold text-zinc-900 dark:text-white whitespace-nowrap"
+                      className="px-1 py-2.5 align-middle font-mono text-[11px] font-semibold text-zinc-900 dark:text-white whitespace-nowrap"
                       title={product.display_manufacture_sku || "미입력"}
                     >
-                      <span className="block max-w-[78px] truncate">
+                      <span className="block max-w-[72px] truncate">
                         {product.display_manufacture_sku || (
                           <span className="text-zinc-350 dark:text-zinc-650 italic">미입력</span>
                         )}
@@ -921,7 +921,7 @@ export function AdminProductsList({
                     </td>
 
                     {/* Product Name (max 2 lines) */}
-                    <td className="px-1.5 py-2.5 align-middle font-bold text-zinc-900 dark:text-white min-w-[130px] max-w-[190px]">
+                    <td className="px-1.5 py-2.5 align-middle font-bold text-zinc-900 dark:text-white min-w-[125px] max-w-[180px]">
                       <div className="flex flex-col gap-0.5">
                         <div className="flex items-start gap-1">
                           {!product.admin_read_at && <NewBadge />}
@@ -935,7 +935,7 @@ export function AdminProductsList({
                         </div>
                         {product.category_code && product.category_full_path ? (
                           <span
-                            className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400 block leading-tight truncate max-w-[170px]"
+                            className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400 block leading-tight truncate max-w-[155px]"
                             title={product.category_full_path}
                           >
                             {product.category_full_path}
@@ -952,10 +952,10 @@ export function AdminProductsList({
                     </td>
 
                     {/* Company Name */}
-                    <td className="px-1.5 py-2.5 align-middle text-zinc-600 dark:text-zinc-355 font-medium whitespace-nowrap">
+                    <td className="px-1 py-2.5 align-middle text-zinc-600 dark:text-zinc-355 font-medium whitespace-nowrap">
                       <Link
                         href={`/admin/companies/${product.company_id}`}
-                        className="hover:underline hover:text-zinc-950 dark:hover:text-white cursor-pointer transition-colors block max-w-[72px] truncate"
+                        className="hover:underline hover:text-zinc-950 dark:hover:text-white cursor-pointer transition-colors block max-w-[66px] truncate"
                         title={product.companyName}
                       >
                         {product.companyName}
@@ -963,10 +963,10 @@ export function AdminProductsList({
                     </td>
 
                     {/* Brand Name */}
-                    <td className="px-1.5 py-2.5 align-middle text-zinc-600 dark:text-zinc-300 font-medium whitespace-nowrap">
+                    <td className="px-1 py-2.5 align-middle text-zinc-600 dark:text-zinc-300 font-medium whitespace-nowrap">
                       <Link
                         href={`/admin/brands?search=${encodeURIComponent(product.brandName)}`}
-                        className="hover:underline hover:text-zinc-950 dark:hover:text-white cursor-pointer transition-colors block max-w-[68px] truncate"
+                        className="hover:underline hover:text-zinc-950 dark:hover:text-white cursor-pointer transition-colors block max-w-[64px] truncate"
                         title={product.brandName}
                       >
                         {product.brandName}
@@ -974,9 +974,9 @@ export function AdminProductsList({
                     </td>
 
                     {/* 속성 완성도 Column */}
-                    <td className="px-2 py-2.5 align-middle whitespace-nowrap">
+                    <td className="px-1 py-2.5 align-middle whitespace-nowrap">
                       <div className="flex items-center gap-1">
-                        <div className="w-7 bg-zinc-200 dark:bg-zinc-800 rounded-full h-1.5 overflow-hidden shrink-0">
+                        <div className="w-6 bg-zinc-200 dark:bg-zinc-800 rounded-full h-1.5 overflow-hidden shrink-0">
                           <div
                             className={`h-full rounded-full transition-all ${
                               percent === 100
@@ -999,7 +999,7 @@ export function AdminProductsList({
                     </td>
 
                     {/* ① 제품 등록 상태 배지 */}
-                    <td className="px-2 py-2.5 align-middle whitespace-nowrap">
+                    <td className="px-1 py-2.5 align-middle whitespace-nowrap">
                       {product.deleted_at ? (
                         <span
                           title="Deleted (삭제됨)"
@@ -1016,7 +1016,7 @@ export function AdminProductsList({
                             보완 대기
                           </span>
                           {product.missing_fields && product.missing_fields.length > 0 && (
-                            <div className="text-[9px] text-amber-700 dark:text-amber-400 leading-tight max-w-[74px] truncate" title={product.missing_fields.join(", ")}>
+                            <div className="text-[9px] text-amber-700 dark:text-amber-400 leading-tight max-w-[66px] truncate" title={product.missing_fields.join(", ")}>
                               *{product.missing_fields.join(", ")}
                             </div>
                           )}
@@ -1032,12 +1032,12 @@ export function AdminProductsList({
                     </td>
 
                     {/* ② 제품 선정 상태 인라인 셀렉터 */}
-                    <td className="px-1.5 py-2.5 align-middle whitespace-nowrap">
+                    <td className="px-1 py-2.5 align-middle whitespace-nowrap">
                       <select
                         value={product.selection_status}
                         onChange={(e) => handleInlineStatusChange(product.id, "selection_status", e.target.value)}
                         disabled={isPending}
-                        className={`rounded border text-[11px] font-bold px-1.5 py-1 outline-none transition cursor-pointer select-none whitespace-nowrap ${
+                        className={`rounded border text-[11px] font-bold px-1 py-0.5 outline-none transition cursor-pointer select-none whitespace-nowrap ${
                           SELECTION_COLORS[product.selection_status]
                         }`}
                       >
@@ -1050,11 +1050,11 @@ export function AdminProductsList({
                     </td>
 
                     {/* ②-1 Evaluation 점수 / 상태 */}
-                    <td className="px-1.5 py-2.5 align-middle whitespace-nowrap text-center">
+                    <td className="px-1 py-2.5 align-middle whitespace-nowrap text-center">
                       {evaluationLoadError && !product.evaluation ? (
                         <span
                           data-testid={`evaluation-error-${product.id}`}
-                          className="inline-flex items-center rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-300 select-none"
+                          className="inline-flex items-center rounded border border-amber-200 bg-amber-50 px-1 py-0.5 text-[10px] font-semibold text-amber-700 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-300 select-none"
                           title="평가 데이터를 불러오지 못했습니다"
                         >
                           불러오기 실패
@@ -1063,7 +1063,7 @@ export function AdminProductsList({
                         <Link
                           href={evalDisplay.deepLinkHref}
                           data-testid={`evaluation-score-${product.id}`}
-                          className="inline-flex items-center justify-center rounded-md border border-indigo-200 bg-indigo-50/90 px-2 py-0.5 text-xs font-extrabold font-mono tabular-nums text-indigo-700 hover:bg-indigo-100 hover:border-indigo-300 dark:border-indigo-800/80 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-900/60 transition-colors"
+                          className="inline-flex items-center justify-center rounded-md border border-indigo-200 bg-indigo-50/90 px-1.5 py-0.5 text-xs font-extrabold font-mono tabular-nums text-indigo-700 hover:bg-indigo-100 hover:border-indigo-300 dark:border-indigo-800/80 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-900/60 transition-colors"
                           title="Evaluation 상세 보기"
                         >
                           {evalDisplay.displayText}
@@ -1088,12 +1088,12 @@ export function AdminProductsList({
                     </td>
 
                     {/* ③ 제품 운영 상태 인라인 셀렉터 */}
-                    <td className="px-1.5 py-2.5 align-middle whitespace-nowrap">
+                    <td className="px-1 py-2.5 align-middle whitespace-nowrap">
                       <select
                         value={product.trading_status}
                         onChange={(e) => handleInlineStatusChange(product.id, "trading_status", e.target.value)}
                         disabled={isPending}
-                        className={`rounded border text-[11px] font-bold px-1.5 py-1 outline-none transition select-none whitespace-nowrap cursor-pointer ${
+                        className={`rounded border text-[11px] font-bold px-1 py-0.5 outline-none transition select-none whitespace-nowrap cursor-pointer ${
                           TRADING_COLORS[product.trading_status] || TRADING_COLORS.inactive
                         }`}
                       >
@@ -1106,13 +1106,13 @@ export function AdminProductsList({
                     </td>
 
                     {/* ④ 최종 수정 정보 */}
-                    <td className="px-2 py-2.5 align-middle whitespace-nowrap">
+                    <td className="px-1 py-2.5 align-middle whitespace-nowrap">
                       {formatLastUpdated(product)}
                     </td>
 
                     {/* Actions (Sticky Right Column) */}
                     <td
-                      className={`sticky right-0 z-10 px-2 py-2.5 align-middle text-right whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.05)] dark:shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.3)] transition-colors ${
+                      className={`sticky right-0 z-10 px-1.5 py-2.5 align-middle text-right whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.05)] dark:shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.3)] transition-colors ${
                         isChecked
                           ? "bg-blue-50 dark:bg-blue-950/80"
                           : "bg-white dark:bg-zinc-900 group-hover:bg-zinc-50 dark:group-hover:bg-zinc-850"
@@ -1124,14 +1124,14 @@ export function AdminProductsList({
                             type="button"
                             disabled={restoringId === product.id}
                             onClick={() => handleRestore(product.id)}
-                            className="inline-flex items-center justify-center shrink-0 rounded bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-1 min-h-[28px] font-bold text-[11px] transition-all shadow-xs cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            className="inline-flex items-center justify-center shrink-0 rounded bg-emerald-600 hover:bg-emerald-700 text-white px-1.5 py-1 min-h-[26px] font-bold text-[11px] transition-all shadow-xs cursor-pointer disabled:opacity-50 whitespace-nowrap"
                           >
                             {restoringId === product.id ? "복구 중..." : "복구"}
                           </button>
                         ) : null}
                         <Link
                           href={`/admin/products/${product.id}`}
-                          className="inline-flex items-center justify-center shrink-0 rounded bg-zinc-900 hover:bg-zinc-850 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 border border-zinc-900 dark:border-zinc-100 px-2.5 py-1 min-h-[28px] font-bold text-[11px] transition-all whitespace-nowrap"
+                          className="inline-flex items-center justify-center shrink-0 rounded bg-zinc-900 hover:bg-zinc-850 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 border border-zinc-900 dark:border-zinc-100 px-2 py-1 min-h-[26px] font-bold text-[11px] transition-all whitespace-nowrap"
                         >
                           상세/수정
                         </Link>
