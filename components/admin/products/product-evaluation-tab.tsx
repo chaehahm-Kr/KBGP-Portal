@@ -1,6 +1,13 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, {
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  forwardRef,
+  useImperativeHandle,
+} from "react";
 import {
   EVALUATION_GRADES,
   EVALUATION_RECOMMENDATIONS,
@@ -45,12 +52,26 @@ import {
 import { formatEasternDateTime } from "@/lib/utils/timezone";
 import { EvaluationCriterionInfo } from "./evaluation-criterion-info";
 
+export interface ProductEvaluationTabHandle {
+  saveDraft: () => Promise<{ success: boolean; error?: string }>;
+  discardChanges: () => void;
+}
+
 export interface ProductEvaluationTabProps {
   productId: string;
   initialData?: GetProductEvaluationResponse | null;
   initialLoadError?: { errorCode: EvaluationErrorCode; error: string } | null;
   onDirtyChange?: (isDirty: boolean) => void;
   onOpenComplianceTab?: () => void;
+  // KSN-EVAL-006 Improvement 4: Single Source of Truth Product Statuses
+  selectionStatus?: string;
+  tradingStatus?: string;
+  onUpdateProductStatus?: (
+    field: "selection_status" | "trading_status",
+    value: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  isUpdatingProductStatus?: boolean;
+  productStatusFeedback?: { kind: "success" | "error"; message: string } | null;
 }
 
 export type EvaluationFeedbackKind =
@@ -187,13 +208,24 @@ function formatComplianceToken(val: string | null | undefined): string {
   return val.replace(/_/g, " ");
 }
 
-export function ProductEvaluationTab({
-  productId,
-  initialData = null,
-  initialLoadError = null,
-  onDirtyChange,
-  onOpenComplianceTab,
-}: ProductEvaluationTabProps) {
+export const ProductEvaluationTab = forwardRef<
+  ProductEvaluationTabHandle,
+  ProductEvaluationTabProps
+>(function ProductEvaluationTab(
+  {
+    productId,
+    initialData = null,
+    initialLoadError = null,
+    onDirtyChange,
+    onOpenComplianceTab,
+    selectionStatus,
+    tradingStatus,
+    onUpdateProductStatus,
+    isUpdatingProductStatus = false,
+    productStatusFeedback = null,
+  },
+  ref
+) {
   const initialRecord = useMemo(
     () => initialData?.evaluation ?? buildEmptyProductEvaluation(productId),
     [initialData, productId]
@@ -448,7 +480,7 @@ export function ProductEvaluationTab({
           missingCriteriaIds: preCheck.missingCriteriaIds,
           issues: preCheck.issues,
         });
-        return;
+        return { success: false, error: preCheck.error };
       }
 
       setIsSaving(true);
@@ -472,6 +504,7 @@ export function ProductEvaluationTab({
                 ? `평가가 완료 저장되었습니다. (확정 점수: ${res.data.formattedTotalScore}점)`
                 : "임시 저장이 완료되었습니다.",
           });
+          return { success: true };
         } else {
           if (res.missingCriteriaIds && res.missingCriteriaIds.length > 0) {
             expandCategoriesForCriteria(res.missingCriteriaIds);
@@ -485,13 +518,16 @@ export function ProductEvaluationTab({
             issues: res.issues,
             conflict: res.conflict,
           });
+          return { success: false, error: res.error };
         }
       } catch {
+        const msg = "저장 요청 중 네트워크 또는 서버 오류가 발생했습니다. 입력한 내용은 유지됩니다.";
         setFeedback({
           kind: "network_or_db",
           errorCode: "DATABASE_ERROR",
-          message: "저장 요청 중 네트워크 또는 서버 오류가 발생했습니다. 입력한 내용은 유지됩니다.",
+          message: msg,
         });
+        return { success: false, error: msg };
       } finally {
         setIsSaving(false);
         setSavingMode(null);
@@ -507,6 +543,22 @@ export function ProductEvaluationTab({
       recommendation,
       expandCategoriesForCriteria,
     ]
+  );
+
+  const handleDiscardChanges = useCallback(() => {
+    setDraftItems(buildDraftItemsFromRecord(savedRecord));
+    setOverallComment(savedRecord.overallComment ?? "");
+    setRecommendation(savedRecord.recommendation ?? null);
+    setFeedback({ kind: "idle", message: "" });
+  }, [savedRecord]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      saveDraft: () => handleSave("DRAFT"),
+      discardChanges: handleDiscardChanges,
+    }),
+    [handleSave, handleDiscardChanges]
   );
 
   const handleUpdateRegulatoryStatus = useCallback(
@@ -725,7 +777,7 @@ export function ProductEvaluationTab({
             </div>
           </div>
 
-          {/* Last Modified By */}
+          {/* Last Modified By (KSN-EVAL-006 Improvement 5: Regulatory Status separated into dedicated section) */}
           <div className="rounded-lg border border-zinc-200 bg-zinc-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-950/60">
             <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
               Last Modified By
@@ -737,10 +789,7 @@ export function ProductEvaluationTab({
               {savedRecord.lastModifiedByName || "—"}
             </div>
             <div className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-              규제 판정:{" "}
-              <span className="font-semibold text-zinc-700 dark:text-zinc-300">
-                {EVALUATION_REGULATORY_STATUS_LABELS[savedRecord.regulatoryStatus].labelEn}
-              </span>
+              {savedRecord.lastModifiedByName ? "최종 평가 저장 담당자" : "저장 이력 없음"}
             </div>
           </div>
         </div>
@@ -841,7 +890,248 @@ export function ProductEvaluationTab({
         </div>
       )}
 
-      {/* 3. Evaluation Form — 6 Categories Accordion */}
+      {/* 2. Product Selection Status & Operational Status (Single Source of Truth: products table) */}
+      {selectionStatus !== undefined && tradingStatus !== undefined && onUpdateProductStatus && (
+        <div
+          data-testid="evaluation-product-status-section"
+          className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-2.5 dark:border-zinc-800">
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                제품 선정 상태 · 운영 상태 (Product Status — Basic Info 동기화)
+              </h4>
+              <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                기본 정보(Basic Info) 및 상품 목록과 동일한 상태를 즉시 반영합니다. 평가 점수·담당자 추천(Recommendation)과는 독립적으로 관리됩니다.
+              </p>
+            </div>
+            {isUpdatingProductStatus && (
+              <span className="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
+                상태 저장 중...
+              </span>
+            )}
+          </div>
+
+          {productStatusFeedback && (
+            <div
+              role={productStatusFeedback.kind === "error" ? "alert" : "status"}
+              data-testid={`evaluation-product-status-feedback-${productStatusFeedback.kind}`}
+              className={`rounded-lg border px-3 py-2 text-[11px] font-semibold ${
+                productStatusFeedback.kind === "error"
+                  ? "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/30 dark:text-rose-200"
+                  : "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/30 dark:text-emerald-200"
+              }`}
+            >
+              {productStatusFeedback.message}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="space-y-1">
+              <label
+                htmlFor={`eval-selection-status-${productId}`}
+                className="block text-[11px] font-bold text-zinc-700 dark:text-zinc-300"
+              >
+                제품 선정 상태 (Product Selection Status)
+              </label>
+              <select
+                id={`eval-selection-status-${productId}`}
+                data-testid="evaluation-selection-status-select"
+                value={selectionStatus}
+                disabled={isUpdatingProductStatus}
+                onChange={(e) => onUpdateProductStatus("selection_status", e.target.value)}
+                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-bold text-zinc-900 outline-none focus:border-zinc-950 disabled:opacity-60 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white dark:focus:border-zinc-500"
+              >
+                <option value="UNREVIEWED">미검토</option>
+                <option value="UNDER_REVIEW">검토 중</option>
+                <option value="INFO_REQUESTED">정보 요청</option>
+                <option value="SELECTED">선정</option>
+                <option value="NOT_SELECTED">미선정</option>
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor={`eval-trading-status-${productId}`}
+                className="block text-[11px] font-bold text-zinc-700 dark:text-zinc-300"
+              >
+                운영 상태 (Operational Status)
+              </label>
+              <select
+                id={`eval-trading-status-${productId}`}
+                data-testid="evaluation-trading-status-select"
+                value={tradingStatus}
+                disabled={isUpdatingProductStatus}
+                onChange={(e) => onUpdateProductStatus("trading_status", e.target.value)}
+                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-bold text-zinc-900 outline-none focus:border-zinc-950 disabled:opacity-60 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white dark:focus:border-zinc-500"
+              >
+                <option value="active">운영 중 (Active)</option>
+                <option value="inactive">운영 중지 (Inactive)</option>
+                <option value="historical">운영 종료 (Historical)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Evaluation Regulatory Status & Read-Only KSN-COMPLIANCE-V1 Reference */}
+      <div
+        data-testid="evaluation-regulatory-section"
+        className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-2.5 dark:border-zinc-800">
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Evaluation 규제 판정 (Evaluation Regulatory Status)
+            </h4>
+            <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+              평가 참고용 규제 판정(PENDING / PASS / FAIL)이며 공식 KSN-COMPLIANCE-V1 검증 상태를 변경하지 않습니다.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {savedRecord.regulatoryUpdatedAt && (
+              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                최근 변경: {formatEasternDateTime(savedRecord.regulatoryUpdatedAt)} ET
+              </span>
+            )}
+            {onOpenComplianceTab && (
+              <button
+                type="button"
+                onClick={onOpenComplianceTab}
+                className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
+              >
+                공식 규제 탭 →
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Evaluation-Scoped Regulatory Status Controls */}
+        <div
+          role="radiogroup"
+          aria-label="Evaluation 전용 규제 상태"
+          className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+        >
+          {EVALUATION_REGULATORY_STATUSES.map((regStatus) => {
+            const meta = EVALUATION_REGULATORY_STATUS_LABELS[regStatus];
+            const isSelected = savedRecord.regulatoryStatus === regStatus;
+            const style = REG_STATUS_BUTTON_CLASSES[regStatus];
+
+            return (
+              <button
+                key={regStatus}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                disabled={isUpdatingRegulatory}
+                onClick={() => handleUpdateRegulatoryStatus(regStatus)}
+                data-testid={`regulatory-status-btn-${regStatus}`}
+                className={`rounded-lg border px-3.5 py-2.5 text-left transition-all disabled:opacity-60 cursor-pointer ${
+                  isSelected ? style.active : style.inactive
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold">{meta.labelKo}</span>
+                  <span className="font-mono text-[10px] opacity-80">{regStatus}</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Compact Governance Disclaimer & Read-Only Compliance Reference */}
+        <div
+          data-testid="evaluation-governance-disclaimer"
+          className="rounded-lg border border-amber-300/60 bg-amber-50/60 px-3 py-2 text-[11px] text-amber-950 dark:border-amber-800/50 dark:bg-amber-950/20 dark:text-amber-200"
+        >
+          <strong>안내:</strong> Evaluation 점수·규제 판정만으로 상품 선정·운영 상태나 공식 Compliance 검증 상태가 자동 변경되지 않습니다.{" "}
+          <strong>법적 판매 가능 여부는 Evaluation 점수만으로 판단할 수 없으며</strong>, 공식 Compliance 검토를 따릅니다.
+        </div>
+
+        <div
+          data-testid="compliance-reference-readonly"
+          className="rounded-lg border border-zinc-200 bg-zinc-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-950/60 space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-bold text-zinc-800 dark:text-zinc-200">
+                공식 KSN-COMPLIANCE-V1 현황
+              </span>
+              <span className="rounded bg-zinc-200 px-1.5 py-0.5 text-[10px] font-bold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                읽기 전용 참조 (Read-Only)
+              </span>
+            </div>
+            {complianceRef.updatedAt && (
+              <span className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                업데이트: {formatEasternDateTime(complianceRef.updatedAt)} ET
+              </span>
+            )}
+          </div>
+
+          {!complianceRef.exists ? (
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              등록된 공식 Compliance 데이터가 없습니다. (주 제조시설 연결 수:{" "}
+              <strong className="text-zinc-800 dark:text-zinc-200">
+                {complianceRef.primaryFacilityCount}
+              </strong>
+              )
+            </p>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="rounded border border-zinc-200/80 bg-white px-2.5 py-1.5 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="text-[10px] text-zinc-500 dark:text-zinc-400">US Classification</div>
+                <div className="text-[11px] font-bold text-zinc-900 dark:text-zinc-100">
+                  {formatComplianceToken(complianceRef.usClassification)}
+                </div>
+              </div>
+              <div className="rounded border border-zinc-200/80 bg-white px-2.5 py-1.5 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="text-[10px] text-zinc-500 dark:text-zinc-400">Official Verification</div>
+                <div className="text-[11px] font-bold text-zinc-900 dark:text-zinc-100">
+                  {formatComplianceToken(complianceRef.verificationStatus)}
+                </div>
+              </div>
+              <div className="rounded border border-zinc-200/80 bg-white px-2.5 py-1.5 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="text-[10px] text-zinc-500 dark:text-zinc-400">Import Readiness</div>
+                <div className="text-[11px] font-bold text-zinc-900 dark:text-zinc-100">
+                  {formatComplianceToken(complianceRef.importReadinessStatus)}
+                </div>
+              </div>
+              <div className="rounded border border-zinc-200/80 bg-white px-2.5 py-1.5 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="text-[10px] text-zinc-500 dark:text-zinc-400">Primary Facility</div>
+                <div className="text-[11px] font-bold text-zinc-900 dark:text-zinc-100">
+                  {complianceRef.primaryFacilityCount}개 연결
+                </div>
+              </div>
+              <div className="rounded border border-zinc-200/80 bg-white px-2.5 py-1.5 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="text-[10px] text-zinc-500 dark:text-zinc-400">MoCRA Listing</div>
+                <div className="text-[11px] font-bold text-zinc-900 dark:text-zinc-100">
+                  {formatComplianceToken(complianceRef.mocraListingStatus)}
+                </div>
+              </div>
+              <div className="rounded border border-zinc-200/80 bg-white px-2.5 py-1.5 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="text-[10px] text-zinc-500 dark:text-zinc-400">OTC Applicability</div>
+                <div className="text-[11px] font-bold text-zinc-900 dark:text-zinc-100">
+                  {formatComplianceToken(complianceRef.otcApplicability)}
+                </div>
+              </div>
+              <div className="rounded border border-zinc-200/80 bg-white px-2.5 py-1.5 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="text-[10px] text-zinc-500 dark:text-zinc-400">OTC Listing</div>
+                <div className="text-[11px] font-bold text-zinc-900 dark:text-zinc-100">
+                  {formatComplianceToken(complianceRef.otcListingStatus)}
+                </div>
+              </div>
+              <div className="rounded border border-zinc-200/80 bg-white px-2.5 py-1.5 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="text-[10px] text-zinc-500 dark:text-zinc-400">Drug Facts</div>
+                <div className="text-[11px] font-bold text-zinc-900 dark:text-zinc-100">
+                  {formatComplianceToken(complianceRef.drugFactsStatus)}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 4. Evaluation Form — 6 Categories Accordion */}
       <div className="space-y-3">
         {EVALUATION_CATEGORIES.map((category) => {
           const criteria = EVALUATION_CRITERIA_BY_CATEGORY[category.id];
@@ -1141,32 +1431,24 @@ export function ProductEvaluationTab({
           )}
         </div>
 
-        {/* Overall Comment Textarea */}
+        {/* Overall Comment Textarea (KSN-EVAL-006 Improvement 2: Optional) */}
         <div className="space-y-1.5">
           <label
             htmlFor={`evaluation-overall-comment-${productId}`}
             className="block text-xs font-bold text-zinc-800 dark:text-zinc-200"
           >
-            종합 평가 의견 (Overall Comment) <span className="text-rose-500">*</span>
+            종합 평가 의견 (Overall Comment){" "}
+            <span className="text-[11px] font-normal text-zinc-500 dark:text-zinc-400">(선택)</span>
           </label>
           <textarea
             id={`evaluation-overall-comment-${productId}`}
             rows={4}
             value={overallComment}
             onChange={(e) => setOverallComment(e.target.value)}
-            placeholder="미국 뷰티 서플라이 입점 적합성, 가격 경쟁력, 리스크 및 보완 필요 사항 등 종합 의견을 작성해 주세요."
+            placeholder="미국 뷰티 서플라이 입점 적합성, 가격 경쟁력, 리스크 및 보완 필요 사항 등 종합 의견을 자유롭게 작성해 주세요. (선택 입력)"
             data-testid="evaluation-overall-comment"
-            className={`w-full rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 ${
-              hasMissingCommentIssue
-                ? "border-rose-500 focus:border-rose-500"
-                : "border-zinc-200 focus:border-zinc-400 dark:border-zinc-800 dark:focus:border-zinc-600"
-            }`}
+            className="w-full rounded-lg border border-zinc-200 px-3.5 py-2.5 text-xs leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-600"
           />
-          {hasMissingCommentIssue && (
-            <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
-              평가 완료를 위해 종합 평가 의견을 입력해 주세요.
-            </p>
-          )}
         </div>
 
         {/* Save Draft vs Complete Evaluation Action Bar */}
@@ -1181,7 +1463,7 @@ export function ProductEvaluationTab({
                 남음 · 임시 저장은 언제든 가능합니다.
               </span>
             ) : (
-              <span>15개 항목 평가 완료 · 종합 의견과 담당자 추천 입력 후 완료 저장할 수 있습니다.</span>
+              <span>15개 항목 평가 완료 · 담당자 추천 선택 후 완료 저장할 수 있습니다. (종합 의견은 선택 사항)</span>
             )}
           </div>
 
@@ -1211,199 +1493,6 @@ export function ProductEvaluationTab({
           </div>
         </div>
       </div>
-
-      {/* 5. Regulatory Section (Evaluation-Scoped Status + Read-Only KSN-COMPLIANCE-V1 Reference) */}
-      <div className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-100 pb-3 dark:border-zinc-800">
-          <div>
-            <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-              규제 검토 (Evaluation Regulatory Status & Compliance Reference)
-            </h4>
-            <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-              Evaluation 전용 규제 판정과 공식 KSN-COMPLIANCE-V1 데이터를 분리하여 관리합니다.
-            </p>
-          </div>
-          {onOpenComplianceTab && (
-            <button
-              type="button"
-              onClick={onOpenComplianceTab}
-              className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
-            >
-              공식 규제 및 인허가 탭 보기 →
-            </button>
-          )}
-        </div>
-
-        {/* Governance Disclaimer */}
-        <div
-          data-testid="evaluation-governance-disclaimer"
-          className="rounded-lg border border-amber-300/70 bg-amber-50/70 p-3.5 text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/25 dark:text-amber-200 space-y-1"
-        >
-          <div className="font-bold">안내: 평가 점수·규제 판정과 공식 운영 상태의 분리</div>
-          <ul className="list-disc space-y-0.5 pl-4 text-[11px] leading-relaxed">
-            <li>
-              아래 <strong>Evaluation 규제 판정(PASS/FAIL/PENDING)</strong>은 평가 참고용이며, 공식{" "}
-              <strong>Compliance(규제 및 인허가)</strong> 검증 상태를 변경하지 않습니다.
-            </li>
-            <li>
-              평가 완료 또는 고득점만으로 상품의 선정·거래 운영 상태가 자동 변경되지 않습니다.
-            </li>
-            <li>
-              <strong>법적 판매 가능 여부는 Evaluation 점수만으로 판단할 수 없으며</strong>, 공식
-              Compliance 검토 및 서류 검증을 반드시 따라야 합니다.
-            </li>
-          </ul>
-        </div>
-
-        {/* Evaluation-Scoped Regulatory Status Controls */}
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-zinc-800 dark:text-zinc-200">
-              Evaluation 전용 규제 상태 (활성 어드민 변경 가능)
-            </span>
-            {savedRecord.regulatoryUpdatedAt && (
-              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                최근 변경: {formatEasternDateTime(savedRecord.regulatoryUpdatedAt)} ET
-              </span>
-            )}
-          </div>
-
-          <div
-            role="radiogroup"
-            aria-label="Evaluation 전용 규제 상태"
-            className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
-          >
-            {EVALUATION_REGULATORY_STATUSES.map((regStatus) => {
-              const meta = EVALUATION_REGULATORY_STATUS_LABELS[regStatus];
-              const isSelected = savedRecord.regulatoryStatus === regStatus;
-              const style = REG_STATUS_BUTTON_CLASSES[regStatus];
-
-              return (
-                <button
-                  key={regStatus}
-                  type="button"
-                  role="radio"
-                  aria-checked={isSelected}
-                  disabled={isUpdatingRegulatory}
-                  onClick={() => handleUpdateRegulatoryStatus(regStatus)}
-                  data-testid={`regulatory-status-btn-${regStatus}`}
-                  className={`rounded-xl border px-4 py-3 text-left transition-all disabled:opacity-60 cursor-pointer ${
-                    isSelected ? style.active : style.inactive
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold">{meta.labelKo}</span>
-                    <span className="font-mono text-[10px] opacity-80">{regStatus}</span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            {EVALUATION_REGULATORY_STATUS_LABELS[savedRecord.regulatoryStatus].disclaimerKo}
-          </p>
-        </div>
-
-        {/* Read-Only KSN-COMPLIANCE-V1 Reference Area */}
-        <div
-          data-testid="compliance-reference-readonly"
-          className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-950/60 space-y-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-zinc-800 dark:text-zinc-200">
-                공식 KSN-COMPLIANCE-V1 현황
-              </span>
-              <span className="rounded bg-zinc-200 px-1.5 py-0.5 text-[10px] font-bold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-                읽기 전용 참조 (Read-Only)
-              </span>
-            </div>
-            {complianceRef.updatedAt && (
-              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                업데이트: {formatEasternDateTime(complianceRef.updatedAt)} ET
-              </span>
-            )}
-          </div>
-
-          {!complianceRef.exists ? (
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              등록된 공식 Compliance 데이터가 없습니다. (주 제조시설 연결 수:{" "}
-              <strong className="text-zinc-800 dark:text-zinc-200">
-                {complianceRef.primaryFacilityCount}
-              </strong>
-              )
-            </p>
-          ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-lg border border-zinc-200/80 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
-                <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                  US Classification
-                </div>
-                <div className="mt-1 text-xs font-bold text-zinc-900 dark:text-zinc-100">
-                  {formatComplianceToken(complianceRef.usClassification)}
-                </div>
-              </div>
-              <div className="rounded-lg border border-zinc-200/80 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
-                <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                  Official Verification
-                </div>
-                <div className="mt-1 text-xs font-bold text-zinc-900 dark:text-zinc-100">
-                  {formatComplianceToken(complianceRef.verificationStatus)}
-                </div>
-              </div>
-              <div className="rounded-lg border border-zinc-200/80 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
-                <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                  Import Readiness
-                </div>
-                <div className="mt-1 text-xs font-bold text-zinc-900 dark:text-zinc-100">
-                  {formatComplianceToken(complianceRef.importReadinessStatus)}
-                </div>
-              </div>
-              <div className="rounded-lg border border-zinc-200/80 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
-                <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                  Primary Facility
-                </div>
-                <div className="mt-1 text-xs font-bold text-zinc-900 dark:text-zinc-100">
-                  {complianceRef.primaryFacilityCount}개 연결
-                </div>
-              </div>
-              <div className="rounded-lg border border-zinc-200/80 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
-                <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                  MoCRA Listing
-                </div>
-                <div className="mt-1 text-xs font-bold text-zinc-900 dark:text-zinc-100">
-                  {formatComplianceToken(complianceRef.mocraListingStatus)}
-                </div>
-              </div>
-              <div className="rounded-lg border border-zinc-200/80 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
-                <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                  OTC Applicability
-                </div>
-                <div className="mt-1 text-xs font-bold text-zinc-900 dark:text-zinc-100">
-                  {formatComplianceToken(complianceRef.otcApplicability)}
-                </div>
-              </div>
-              <div className="rounded-lg border border-zinc-200/80 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
-                <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                  OTC Listing
-                </div>
-                <div className="mt-1 text-xs font-bold text-zinc-900 dark:text-zinc-100">
-                  {formatComplianceToken(complianceRef.otcListingStatus)}
-                </div>
-              </div>
-              <div className="rounded-lg border border-zinc-200/80 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
-                <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                  Drug Facts
-                </div>
-                <div className="mt-1 text-xs font-bold text-zinc-900 dark:text-zinc-100">
-                  {formatComplianceToken(complianceRef.drugFactsStatus)}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
     </div>
   );
-}
+});

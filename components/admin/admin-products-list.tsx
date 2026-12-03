@@ -824,8 +824,8 @@ export function AdminProductsList({
         <div className="overflow-x-auto w-full max-w-full">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-zinc-200 bg-zinc-50/50 text-zinc-500 font-bold dark:border-zinc-800 dark:bg-zinc-900/50 whitespace-nowrap text-xs">
-                <th className="w-10 px-3.5 py-3 text-center">
+              <tr className="border-b border-zinc-200 bg-zinc-50/50 text-zinc-500 font-bold dark:border-zinc-800 dark:bg-zinc-900/50 whitespace-nowrap text-[11px]">
+                <th className="w-8 px-1.5 py-2.5 text-center">
                   <input
                     type="checkbox"
                     checked={isAllSelected}
@@ -833,22 +833,22 @@ export function AdminProductsList({
                       if (input) input.indeterminate = isSomeSelected;
                     }}
                     onChange={handleToggleSelectAll}
-                    className="h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 cursor-pointer"
+                    className="h-3.5 w-3.5 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 cursor-pointer"
                   />
                 </th>
-                <th className="px-3.5 py-3 whitespace-nowrap w-14 text-center">사진</th>
-                <th className="px-3.5 py-3 whitespace-nowrap min-w-[110px]">Letusto SKU</th>
-                <th className="px-3.5 py-3 whitespace-nowrap min-w-[110px]">브랜드 SKU</th>
-                <th className="px-3.5 py-3 whitespace-nowrap min-w-[180px]">제품명</th>
-                <th className="px-3.5 py-3 whitespace-nowrap min-w-[100px]">회사명</th>
-                <th className="px-3.5 py-3 whitespace-nowrap min-w-[100px]">브랜드</th>
-                <th className="px-3.5 py-3 whitespace-nowrap min-w-[85px]">속성 완성도</th>
-                <th className="px-3.5 py-3 whitespace-nowrap min-w-[95px]">등록 상태</th>
-                <th className="px-3.5 py-3 whitespace-nowrap min-w-[90px]">선정 상태</th>
-                <th className="px-3.5 py-3 whitespace-nowrap min-w-[95px] text-center">Evaluation</th>
-                <th className="px-3.5 py-3 whitespace-nowrap min-w-[90px]">운영 상태</th>
-                <th className="px-3.5 py-3 whitespace-nowrap min-w-[105px]">최종 수정</th>
-                <th className="sticky right-0 z-10 bg-zinc-50 dark:bg-zinc-900/95 px-3.5 py-3 whitespace-nowrap text-right min-w-[95px] shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.05)] dark:shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.3)]">
+                <th className="w-11 px-1.5 py-2.5 whitespace-nowrap text-center">사진</th>
+                <th className="px-2 py-2.5 whitespace-nowrap w-[86px]">Letusto SKU</th>
+                <th className="px-2 py-2.5 whitespace-nowrap w-[82px]">브랜드 SKU</th>
+                <th className="px-2 py-2.5 whitespace-nowrap min-w-[140px]">제품명</th>
+                <th className="px-2 py-2.5 whitespace-nowrap w-[76px]">회사명</th>
+                <th className="px-2 py-2.5 whitespace-nowrap w-[72px]">브랜드</th>
+                <th className="px-1.5 py-2.5 whitespace-nowrap w-[68px]">속성 완성도</th>
+                <th className="px-2 py-2.5 whitespace-nowrap w-[72px]">등록 상태</th>
+                <th className="px-2 py-2.5 whitespace-nowrap w-[76px]">선정 상태</th>
+                <th className="px-1.5 py-2.5 whitespace-nowrap w-[64px] text-center">Evaluation</th>
+                <th className="px-2 py-2.5 whitespace-nowrap w-[78px]">운영 상태</th>
+                <th className="px-2 py-2.5 whitespace-nowrap w-[74px]">최종 수정</th>
+                <th className="sticky right-0 z-10 bg-zinc-50 dark:bg-zinc-900/95 px-2 py-2.5 whitespace-nowrap text-right w-[64px] shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.05)] dark:shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.3)]">
                   관리
                 </th>
               </tr>
@@ -867,19 +867,19 @@ export function AdminProductsList({
                     }`}
                   >
                     {/* Checkbox Column */}
-                    <td className="w-10 px-3.5 py-3 text-center align-middle">
+                    <td className="w-8 px-1.5 py-2.5 text-center align-middle">
                       <input
                         type="checkbox"
                         checked={isChecked}
                         onChange={() => handleToggleSelectRow(product.id)}
-                        className="h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 cursor-pointer"
+                        className="h-3.5 w-3.5 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 cursor-pointer"
                       />
                     </td>
 
                     {/* Photo Column */}
-                    <td className="w-14 px-3.5 py-3 align-middle text-center">
+                    <td className="w-11 px-1.5 py-2.5 align-middle text-center">
                       {product.photoUrl ? (
-                        <div className="h-10 w-10 mx-auto rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center p-0.5 shadow-xs overflow-hidden">
+                        <div className="h-9 w-9 mx-auto rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center p-0.5 shadow-xs overflow-hidden">
                           <img
                             src={product.photoUrl}
                             alt={product.display_name}
@@ -887,55 +887,65 @@ export function AdminProductsList({
                           />
                         </div>
                       ) : (
-                        <div className="h-10 w-10 mx-auto rounded-md bg-zinc-100 flex items-center justify-center text-zinc-400 dark:bg-zinc-800 text-[9px] font-bold border border-dashed border-zinc-200 dark:border-zinc-700">
+                        <div className="h-9 w-9 mx-auto rounded-md bg-zinc-100 flex items-center justify-center text-zinc-400 dark:bg-zinc-800 text-[9px] font-bold border border-dashed border-zinc-200 dark:border-zinc-700">
                           No Pic
                         </div>
                       )}
                     </td>
 
                     {/* Letusto SKU */}
-                    <td className="px-3.5 py-3 align-middle font-mono font-bold text-zinc-955 dark:text-white whitespace-nowrap min-w-[110px]">
+                    <td
+                      className="px-2 py-2.5 align-middle font-mono text-[11px] font-bold text-zinc-955 dark:text-white whitespace-nowrap max-w-[92px] truncate"
+                      title={product.letusto_sku || "지정 대기 중"}
+                    >
                       {product.letusto_sku || (
-                        <span className="text-zinc-350 dark:text-zinc-650 italic font-sans font-normal">지정 대기 중</span>
+                        <span className="text-zinc-350 dark:text-zinc-650 italic font-sans font-normal">대기 중</span>
                       )}
                     </td>
 
                     {/* Manufacture SKU */}
-                    <td className="px-3.5 py-3 align-middle font-mono font-semibold text-zinc-900 dark:text-white whitespace-nowrap min-w-[110px]">
+                    <td
+                      className="px-2 py-2.5 align-middle font-mono text-[11px] font-semibold text-zinc-900 dark:text-white whitespace-nowrap max-w-[88px] truncate"
+                      title={product.display_manufacture_sku || "미입력"}
+                    >
                       {product.display_manufacture_sku || (
                         <span className="text-zinc-350 dark:text-zinc-650 italic">미입력</span>
                       )}
                     </td>
 
-                    {/* Product Name */}
-                    <td className="px-3.5 py-3 align-middle font-bold text-zinc-900 dark:text-white min-w-[180px]">
-                      <div className="flex flex-col gap-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
+                    {/* Product Name (max 2 lines) */}
+                    <td className="px-2 py-2.5 align-middle font-bold text-zinc-900 dark:text-white min-w-[140px] max-w-[220px]">
+                      <div className="flex flex-col gap-0.5">
+                        <div className="flex items-start gap-1">
                           {!product.admin_read_at && <NewBadge />}
                           <Link
                             href={`/admin/products/${product.id}`}
-                            className="hover:text-zinc-950 dark:hover:text-white hover:underline transition-all block text-xs font-bold leading-snug"
+                            title={product.display_name}
+                            className="hover:text-zinc-950 dark:hover:text-white hover:underline transition-all text-xs font-bold leading-snug line-clamp-2"
                           >
                             {product.display_name}
                           </Link>
                         </div>
                         {product.category_code && product.category_full_path ? (
-                          <span className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 block pt-0.5 leading-tight">
+                          <span
+                            className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400 block leading-tight truncate"
+                            title={product.category_full_path}
+                          >
                             {product.category_full_path}
                           </span>
                         ) : (
                           <Link
                             href={`/admin/products/${product.id}?tab=category_attributes`}
-                            className="inline-flex items-center w-fit rounded bg-amber-500/10 hover:bg-amber-500/20 dark:bg-amber-950/30 dark:hover:bg-amber-950/50 px-2 py-0.5 text-[9px] font-bold text-amber-600 dark:text-amber-400 border border-amber-500/20 animate-pulse transition-colors cursor-pointer"
+                            className="inline-flex items-center w-fit rounded bg-amber-500/10 hover:bg-amber-500/20 dark:bg-amber-950/30 dark:hover:bg-amber-950/50 px-1.5 py-0.5 text-[9px] font-bold text-amber-600 dark:text-amber-400 border border-amber-500/20 transition-colors cursor-pointer"
                           >
-                            ⚠️ 카테고리 재분류 필요
+                            ⚠️ 카테고리 필요
                           </Link>
                         )}
                       </div>
                     </td>
 
                     {/* Company Name */}
-                    <td className="px-3.5 py-3 align-middle text-zinc-600 dark:text-zinc-355 font-medium whitespace-nowrap max-w-[120px] truncate min-w-[100px]">
+                    <td className="px-2 py-2.5 align-middle text-zinc-600 dark:text-zinc-355 font-medium whitespace-nowrap max-w-[84px] truncate">
                       <Link
                         href={`/admin/companies/${product.company_id}`}
                         className="hover:underline hover:text-zinc-950 dark:hover:text-white cursor-pointer transition-colors block truncate"
@@ -946,7 +956,7 @@ export function AdminProductsList({
                     </td>
 
                     {/* Brand Name */}
-                    <td className="px-3.5 py-3 align-middle text-zinc-600 dark:text-zinc-300 font-medium whitespace-nowrap max-w-[120px] truncate min-w-[100px]">
+                    <td className="px-2 py-2.5 align-middle text-zinc-600 dark:text-zinc-300 font-medium whitespace-nowrap max-w-[80px] truncate">
                       <Link
                         href={`/admin/brands?search=${encodeURIComponent(product.brandName)}`}
                         className="hover:underline hover:text-zinc-950 dark:hover:text-white cursor-pointer transition-colors block truncate"
@@ -957,9 +967,9 @@ export function AdminProductsList({
                     </td>
 
                     {/* 속성 완성도 Column */}
-                    <td className="px-3.5 py-3 align-middle whitespace-nowrap min-w-[85px]">
-                      <div className="flex items-center gap-1.5">
-                        <div className="w-12 bg-zinc-200 dark:bg-zinc-800 rounded-full h-2 overflow-hidden">
+                    <td className="px-2 py-2.5 align-middle whitespace-nowrap">
+                      <div className="flex items-center gap-1">
+                        <div className="w-7 bg-zinc-200 dark:bg-zinc-800 rounded-full h-1.5 overflow-hidden shrink-0">
                           <div
                             className={`h-full rounded-full transition-all ${
                               percent === 100
@@ -971,7 +981,7 @@ export function AdminProductsList({
                             style={{ width: `${percent}%` }}
                           />
                         </div>
-                        <span className={`text-[11px] font-bold font-mono ${
+                        <span className={`text-[11px] font-bold font-mono tabular-nums ${
                           percent === 100
                             ? "text-emerald-700 dark:text-emerald-400"
                             : "text-zinc-700 dark:text-zinc-300"
@@ -982,37 +992,45 @@ export function AdminProductsList({
                     </td>
 
                     {/* ① 제품 등록 상태 배지 */}
-                    <td className="px-3.5 py-3 align-middle min-w-[95px] whitespace-nowrap">
+                    <td className="px-2 py-2.5 align-middle whitespace-nowrap">
                       {product.deleted_at ? (
-                        <span className="inline-flex items-center rounded bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400 px-2 py-0.5 text-[10px] font-bold border border-zinc-200 dark:border-zinc-700 whitespace-nowrap">
-                          Deleted (삭제됨)
+                        <span
+                          title="Deleted (삭제됨)"
+                          className="inline-flex items-center rounded bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400 px-1.5 py-0.5 text-[10px] font-bold border border-zinc-200 dark:border-zinc-700 whitespace-nowrap"
+                        >
+                          삭제됨
                         </span>
                       ) : product.is_draft ? (
                         <div className="space-y-0.5">
-                          <span className="inline-flex items-center rounded bg-amber-50 text-amber-700 dark:bg-amber-950/20 dark:text-amber-400 px-2 py-0.5 text-[10px] font-bold border border-amber-200 dark:border-amber-900/50 whitespace-nowrap">
-                            Draft (보완 대기)
+                          <span
+                            title="Draft (보완 대기)"
+                            className="inline-flex items-center rounded bg-amber-50 text-amber-700 dark:bg-amber-950/20 dark:text-amber-400 px-1.5 py-0.5 text-[10px] font-bold border border-amber-200 dark:border-amber-900/50 whitespace-nowrap"
+                          >
+                            보완 대기
                           </span>
                           {product.missing_fields && product.missing_fields.length > 0 && (
-                            <div className="text-[9px] text-amber-700 dark:text-amber-400 leading-tight max-w-[120px] truncate" title={product.missing_fields.join(", ")}>
-                              <span className="font-semibold">* 누락: </span>
-                              {product.missing_fields.join(", ")}
+                            <div className="text-[9px] text-amber-700 dark:text-amber-400 leading-tight max-w-[74px] truncate" title={product.missing_fields.join(", ")}>
+                              *{product.missing_fields.join(", ")}
                             </div>
                           )}
                         </div>
                       ) : (
-                        <span className="inline-flex items-center rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-950/20 dark:text-emerald-400 px-2 py-0.5 text-[10px] font-bold border border-emerald-250 dark:border-emerald-900/50 whitespace-nowrap">
-                          Complete (등록 완료)
+                        <span
+                          title="Complete (등록 완료)"
+                          className="inline-flex items-center rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-950/20 dark:text-emerald-400 px-1.5 py-0.5 text-[10px] font-bold border border-emerald-250 dark:border-emerald-900/50 whitespace-nowrap"
+                        >
+                          등록 완료
                         </span>
                       )}
                     </td>
 
                     {/* ② 제품 선정 상태 인라인 셀렉터 */}
-                    <td className="px-3.5 py-3 align-middle min-w-[90px] whitespace-nowrap">
+                    <td className="px-1.5 py-2.5 align-middle whitespace-nowrap">
                       <select
                         value={product.selection_status}
                         onChange={(e) => handleInlineStatusChange(product.id, "selection_status", e.target.value)}
                         disabled={isPending}
-                        className={`rounded border text-[11px] font-bold px-2 py-1 outline-none transition cursor-pointer select-none whitespace-nowrap ${
+                        className={`rounded border text-[11px] font-bold px-1.5 py-1 outline-none transition cursor-pointer select-none whitespace-nowrap ${
                           SELECTION_COLORS[product.selection_status]
                         }`}
                       >
@@ -1025,7 +1043,7 @@ export function AdminProductsList({
                     </td>
 
                     {/* ②-1 Evaluation 점수 / 상태 */}
-                    <td className="px-3.5 py-3 align-middle min-w-[95px] whitespace-nowrap text-center">
+                    <td className="px-1.5 py-2.5 align-middle whitespace-nowrap text-center">
                       {evaluationLoadError && !product.evaluation ? (
                         <span
                           data-testid={`evaluation-error-${product.id}`}
@@ -1038,7 +1056,7 @@ export function AdminProductsList({
                         <Link
                           href={evalDisplay.deepLinkHref}
                           data-testid={`evaluation-score-${product.id}`}
-                          className="inline-flex items-center justify-center rounded-md border border-indigo-200 bg-indigo-50/90 px-2.5 py-1 text-xs font-extrabold font-mono tabular-nums text-indigo-700 hover:bg-indigo-100 hover:border-indigo-300 dark:border-indigo-800/80 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-900/60 transition-colors"
+                          className="inline-flex items-center justify-center rounded-md border border-indigo-200 bg-indigo-50/90 px-2 py-0.5 text-xs font-extrabold font-mono tabular-nums text-indigo-700 hover:bg-indigo-100 hover:border-indigo-300 dark:border-indigo-800/80 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-900/60 transition-colors"
                           title="Evaluation 상세 보기"
                         >
                           {evalDisplay.displayText}
@@ -1047,7 +1065,7 @@ export function AdminProductsList({
                         <Link
                           href={evalDisplay.deepLinkHref}
                           data-testid={`evaluation-in-progress-${product.id}`}
-                          className="inline-flex items-center justify-center rounded-md border border-amber-200 bg-amber-50/80 px-2 py-0.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-100 hover:border-amber-300 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/50 transition-colors whitespace-nowrap"
+                          className="inline-flex items-center justify-center rounded-md border border-amber-200 bg-amber-50/80 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 hover:bg-amber-100 hover:border-amber-300 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/50 transition-colors whitespace-nowrap"
                           title="진행 중인 Evaluation 이어서 작성"
                         >
                           In Progress
@@ -1063,12 +1081,12 @@ export function AdminProductsList({
                     </td>
 
                     {/* ③ 제품 운영 상태 인라인 셀렉터 */}
-                    <td className="px-3.5 py-3 align-middle min-w-[90px] whitespace-nowrap">
+                    <td className="px-1.5 py-2.5 align-middle whitespace-nowrap">
                       <select
                         value={product.trading_status}
                         onChange={(e) => handleInlineStatusChange(product.id, "trading_status", e.target.value)}
                         disabled={isPending}
-                        className={`rounded border text-[11px] font-bold px-2 py-1 outline-none transition select-none whitespace-nowrap cursor-pointer ${
+                        className={`rounded border text-[11px] font-bold px-1.5 py-1 outline-none transition select-none whitespace-nowrap cursor-pointer ${
                           TRADING_COLORS[product.trading_status] || TRADING_COLORS.inactive
                         }`}
                       >
@@ -1081,32 +1099,32 @@ export function AdminProductsList({
                     </td>
 
                     {/* ④ 최종 수정 정보 */}
-                    <td className="px-3.5 py-3 align-middle whitespace-nowrap min-w-[105px]">
+                    <td className="px-2 py-2.5 align-middle whitespace-nowrap">
                       {formatLastUpdated(product)}
                     </td>
 
                     {/* Actions (Sticky Right Column) */}
                     <td
-                      className={`sticky right-0 z-10 px-3.5 py-3 align-middle text-right whitespace-nowrap min-w-[95px] shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.05)] dark:shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.3)] transition-colors ${
+                      className={`sticky right-0 z-10 px-2 py-2.5 align-middle text-right whitespace-nowrap shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.05)] dark:shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.3)] transition-colors ${
                         isChecked
                           ? "bg-blue-50 dark:bg-blue-950/80"
                           : "bg-white dark:bg-zinc-900 group-hover:bg-zinc-50 dark:group-hover:bg-zinc-850"
                       }`}
                     >
-                      <div className="flex items-center justify-end gap-1.5 shrink-0">
+                      <div className="flex items-center justify-end gap-1 shrink-0">
                         {product.deleted_at ? (
                           <button
                             type="button"
                             disabled={restoringId === product.id}
                             onClick={() => handleRestore(product.id)}
-                            className="inline-flex items-center justify-center shrink-0 rounded bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 min-h-[30px] font-bold text-xs transition-all shadow-xs cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            className="inline-flex items-center justify-center shrink-0 rounded bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-1 min-h-[28px] font-bold text-[11px] transition-all shadow-xs cursor-pointer disabled:opacity-50 whitespace-nowrap"
                           >
-                            {restoringId === product.id ? "복구 중..." : "🔄 복구"}
+                            {restoringId === product.id ? "복구 중..." : "복구"}
                           </button>
                         ) : null}
                         <Link
                           href={`/admin/products/${product.id}`}
-                          className="inline-flex items-center justify-center shrink-0 rounded bg-zinc-900 hover:bg-zinc-850 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 border border-zinc-900 dark:border-zinc-100 px-3 py-1.5 min-h-[30px] font-bold text-xs transition-all whitespace-nowrap"
+                          className="inline-flex items-center justify-center shrink-0 rounded bg-zinc-900 hover:bg-zinc-850 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 border border-zinc-900 dark:border-zinc-100 px-2.5 py-1 min-h-[28px] font-bold text-[11px] transition-all whitespace-nowrap"
                         >
                           상세/수정
                         </Link>

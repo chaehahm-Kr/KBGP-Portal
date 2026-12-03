@@ -279,13 +279,6 @@ export function validateEvaluationSaveInput(
         message: `15개 평가 항목을 모두 선택해야 완료 저장할 수 있습니다. (누락: ${computed.missingCriteriaIds.join(", ")})`,
       });
     }
-    if (!overallComment) {
-      issues.push({
-        field: "overallComment",
-        code: "MISSING_OVERALL_COMMENT",
-        message: "평가 완료를 위해 종합 평가 의견을 입력해 주세요.",
-      });
-    }
     if (!recommendation) {
       issues.push({
         field: "recommendation",
@@ -297,10 +290,7 @@ export function validateEvaluationSaveInput(
     if (issues.length > 0) {
       return {
         ok: false,
-        errorCode: issues[0].code as
-          | "INCOMPLETE_CRITERIA"
-          | "MISSING_OVERALL_COMMENT"
-          | "MISSING_RECOMMENDATION",
+        errorCode: issues[0].code as "INCOMPLETE_CRITERIA" | "MISSING_RECOMMENDATION",
         error: issues[0].message,
         missingCriteriaIds:
           computed.missingCriteriaIds.length > 0 ? computed.missingCriteriaIds : undefined,

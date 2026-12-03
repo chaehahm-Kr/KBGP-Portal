@@ -39,7 +39,10 @@ import { CategoryAttributeForm, type CategoryAttributeFormHandle, type CategoryC
 import { ProductRegulatoryComplianceTab } from "@/components/product/product-regulatory-compliance-tab";
 import { isComplianceV1Enabled } from "@/lib/compliance/v1-feature-gate";
 import { ProductChangeHistoryTab } from "@/components/product/product-change-history-tab";
-import { ProductEvaluationTab } from "@/components/admin/products/product-evaluation-tab";
+import {
+  ProductEvaluationTab,
+  type ProductEvaluationTabHandle,
+} from "@/components/admin/products/product-evaluation-tab";
 import {
   EVALUATION_TAB_QUERY,
   type EvaluationErrorCode,
@@ -135,6 +138,7 @@ export function ProductOverrideTabs({
     : (tabQuery && ["basic", "price", "logistics", "media", "certs", "curation", EVALUATION_TAB_QUERY, "history"].includes(tabQuery) ? tabQuery : "basic");
   const [activeTab, setActiveTab] = useState<"basic" | "category_attributes" | "price" | "logistics" | "media" | "certs" | "curation" | "evaluation" | "history">(initialTab as any);
   const [isEvaluationDirty, setIsEvaluationDirty] = useState(false);
+  const evaluationTabRef = useRef<ProductEvaluationTabHandle>(null);
 
   useEffect(() => {
     if (!tabQuery) return;
@@ -651,11 +655,28 @@ export function ProductOverrideTabs({
   const [ovUpc, setOvUpc] = useState(overrides.upc || "");
   const [ovEan, setOvEan] = useState(overrides.ean || "");
 
-  // Selection & Sales Statuses
-  const [selectionStatus, setSelectionStatus] = useState(product.selection_status || "UNREVIEWED");
-  const [salesStatus, setSalesStatus] = useState(product.sales_status || "PREPARING");
+  // Selection & Sales Statuses (Single Source of Truth shared with Evaluation Tab — KSN-EVAL-006)
+  const initialSelectionStatus = product.selection_status || "UNREVIEWED";
   const defaultTradingStatus = product.trading_status || (product.selection_status === "SELECTED" ? "active" : "inactive");
+  const [selectionStatus, setSelectionStatus] = useState(initialSelectionStatus);
+  const [savedSelectionStatus, setSavedSelectionStatus] = useState(initialSelectionStatus);
+  const [salesStatus, setSalesStatus] = useState(product.sales_status || "PREPARING");
   const [tradingStatus, setTradingStatus] = useState(defaultTradingStatus);
+  const [savedTradingStatus, setSavedTradingStatus] = useState(defaultTradingStatus);
+  const [isUpdatingProductStatus, setIsUpdatingProductStatus] = useState(false);
+  const [productStatusFeedback, setProductStatusFeedback] = useState<{
+    kind: "success" | "error";
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const nextSel = product.selection_status || "UNREVIEWED";
+    const nextTrd = product.trading_status || (product.selection_status === "SELECTED" ? "active" : "inactive");
+    setSelectionStatus(nextSel);
+    setSavedSelectionStatus(nextSel);
+    setTradingStatus(nextTrd);
+    setSavedTradingStatus(nextTrd);
+  }, [product.selection_status, product.trading_status]);
 
   const handleSelectionStatusChange = (val: string) => {
     setSelectionStatus(val);
@@ -663,6 +684,72 @@ export function ProductOverrideTabs({
       setSalesStatus("PREPARING");
     }
   };
+
+  // Instant-save synchronized status handler used by Evaluation Tab (reuses adminUpdateProductOverrides)
+  const handleSyncProductStatus = useCallback(
+    async (field: "selection_status" | "trading_status", nextValue: string) => {
+      const VALID_SELECTION = ["UNREVIEWED", "UNDER_REVIEW", "INFO_REQUESTED", "SELECTED", "NOT_SELECTED"];
+      const VALID_TRADING = ["active", "inactive", "historical"];
+
+      if (field === "selection_status" && !VALID_SELECTION.includes(nextValue)) {
+        const err = "유효하지 않은 제품 선정 상태입니다.";
+        setProductStatusFeedback({ kind: "error", message: err });
+        return { ok: false, error: err };
+      }
+      if (field === "trading_status" && !VALID_TRADING.includes(nextValue)) {
+        const err = "유효하지 않은 운영 상태입니다.";
+        setProductStatusFeedback({ kind: "error", message: err });
+        return { ok: false, error: err };
+      }
+
+      const prevSelection = selectionStatus;
+      const prevTrading = tradingStatus;
+      const prevSales = salesStatus;
+
+      setIsUpdatingProductStatus(true);
+      setProductStatusFeedback(null);
+
+      if (field === "selection_status") {
+        setSelectionStatus(nextValue);
+        if (nextValue !== "SELECTED") setSalesStatus("PREPARING");
+      } else {
+        setTradingStatus(nextValue);
+      }
+
+      try {
+        const payload: Record<string, any> = { [field]: nextValue };
+        if (field === "selection_status" && nextValue !== "SELECTED") {
+          payload.sales_status = "PREPARING";
+        }
+        await adminUpdateProductOverrides(product.id, payload);
+        if (field === "selection_status") {
+          setSavedSelectionStatus(nextValue);
+        } else {
+          setSavedTradingStatus(nextValue);
+        }
+        setProductStatusFeedback({
+          kind: "success",
+          message:
+            field === "selection_status"
+              ? "제품 선정 상태가 저장되었습니다. (기본 정보 및 상품 목록에 동기화됨)"
+              : "운영 상태가 저장되었습니다. (기본 정보 및 상품 목록에 동기화됨)",
+        });
+        router.refresh();
+        return { ok: true };
+      } catch (err: any) {
+        // Restore original values on failure
+        setSelectionStatus(prevSelection);
+        setTradingStatus(prevTrading);
+        setSalesStatus(prevSales);
+        const msg = err?.message || "상태 저장에 실패했습니다. 원래 값으로 복원되었습니다.";
+        setProductStatusFeedback({ kind: "error", message: msg });
+        return { ok: false, error: msg };
+      } finally {
+        setIsUpdatingProductStatus(false);
+      }
+    },
+    [product.id, router, selectionStatus, tradingStatus, salesStatus]
+  );
 
   // Price overrides
   const [ovPriceKrwRetail, setOvPriceKrwRetail] = useState(overrides.price_krw_retail?.toString() || "");
@@ -1108,10 +1195,9 @@ export function ProductOverrideTabs({
 
   // Tab dirty checks
   const isBasicDirty = useMemo(() => {
-    if (selectionStatus !== (product.selection_status || "UNREVIEWED")) return true;
+    if (selectionStatus !== savedSelectionStatus) return true;
     if (salesStatus !== (product.sales_status || "PREPARING")) return true;
-    const defaultTrading = product.trading_status || (product.selection_status === "SELECTED" ? "active" : "inactive");
-    if (tradingStatus !== defaultTrading) return true;
+    if (tradingStatus !== savedTradingStatus) return true;
     if (JSON.stringify([...selectedSupplierIds].sort()) !== initialSuppliersStr) return true;
     if (ovName !== (overrides.name || "")) return true;
     if (ovNameEn !== (overrides.name_en || "")) return true;
@@ -1136,9 +1222,9 @@ export function ProductOverrideTabs({
     if (ovEan !== (overrides.ean || "")) return true;
     return false;
   }, [
-    selectionStatus, product.selection_status,
+    selectionStatus, savedSelectionStatus,
     salesStatus, product.sales_status,
-    tradingStatus, product.trading_status,
+    tradingStatus, savedTradingStatus,
     selectedSupplierIds, initialSuppliersStr,
     ovName, overrides.name,
     ovNameEn, overrides.name_en,
@@ -1442,6 +1528,8 @@ export function ProductOverrideTabs({
         setIsFacilityDirty(false);
       }
 
+      setSavedSelectionStatus(selectionStatus);
+      setSavedTradingStatus(tradingStatus);
       setStatusMessage({ type: "success", text: "어드민 변경사항이 성공적으로 저장되었습니다." });
       router.refresh();
       return { success: true };
@@ -1458,10 +1546,66 @@ export function ProductOverrideTabs({
     });
   };
 
+  const handleSaveForNavigationGuard = useCallback(async (): Promise<{
+    success: boolean;
+    error?: string;
+  }> => {
+    if (isEvaluationDirty && evaluationTabRef.current) {
+      const evalRes = await evaluationTabRef.current.saveDraft();
+      if (!evalRes.success) {
+        return evalRes;
+      }
+    }
+    if (isAnyDirty) {
+      const prodRes = await handleSave();
+      if (!prodRes.success) {
+        return prodRes;
+      }
+    }
+    return { success: true };
+  }, [isEvaluationDirty, isAnyDirty, handleSave]);
+
+  const handleDiscardForNavigationGuard = useCallback(() => {
+    if (isEvaluationDirty && evaluationTabRef.current) {
+      evaluationTabRef.current.discardChanges();
+    }
+  }, [isEvaluationDirty]);
+
   const { guardModalNode, confirmNavigation } = useUnsavedChangesGuard({
-    isDirty: isAnyDirty,
-    onSave: handleSave,
+    isDirty: isAnyDirty || isEvaluationDirty,
+    onSave: handleSaveForNavigationGuard,
+    onDiscard: handleDiscardForNavigationGuard,
+    interceptLinks: true,
+    interceptBackForward: true,
+    modalTitle: "저장되지 않은 변경사항이 있습니다.",
+    modalDescription: "저장되지 않은 변경사항이 있습니다. 저장한 후 이동하시겠습니까?",
+    saveButtonLabel: "저장 후 이동",
+    discardButtonLabel: "저장하지 않고 이동",
+    cancelButtonLabel: "취소",
   });
+
+  const handleTabSwitch = useCallback(
+    (
+      nextTab:
+        | "basic"
+        | "category_attributes"
+        | "price"
+        | "logistics"
+        | "media"
+        | "certs"
+        | "curation"
+        | "evaluation"
+        | "history"
+    ) => {
+      if (nextTab === activeTab) return;
+      if (activeTab === "evaluation" && isEvaluationDirty) {
+        confirmNavigation(() => setActiveTab(nextTab));
+        return;
+      }
+      setActiveTab(nextTab);
+    },
+    [activeTab, isEvaluationDirty, confirmNavigation]
+  );
 
   return (
     <div className="space-y-6 w-full max-w-7xl pb-12">
@@ -1618,7 +1762,8 @@ export function ProductOverrideTabs({
       {/* Tabs list */}
       <div className="flex overflow-x-auto border-b border-zinc-200 dark:border-zinc-800">
         <button
-          onClick={() => setActiveTab("basic")}
+          onClick={() => handleTabSwitch("basic")}
+          data-testid="product-detail-tab-basic"
           className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer ${
             activeTab === "basic"
               ? "border-zinc-950 text-zinc-955 dark:border-white dark:text-white"
@@ -1636,7 +1781,7 @@ export function ProductOverrideTabs({
           </span>
         </button>
         <button
-          onClick={() => setActiveTab("category_attributes")}
+          onClick={() => handleTabSwitch("category_attributes")}
           className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer ${
             activeTab === "category_attributes"
               ? "border-zinc-950 text-zinc-955 dark:border-white dark:text-white"
@@ -1654,7 +1799,7 @@ export function ProductOverrideTabs({
           </span>
         </button>
         <button
-          onClick={() => setActiveTab("price")}
+          onClick={() => handleTabSwitch("price")}
           className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer ${
             activeTab === "price"
               ? "border-zinc-950 text-zinc-955 dark:border-white dark:text-white"
@@ -1672,7 +1817,7 @@ export function ProductOverrideTabs({
           </span>
         </button>
         <button
-          onClick={() => setActiveTab("logistics")}
+          onClick={() => handleTabSwitch("logistics")}
           className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer ${
             activeTab === "logistics"
               ? "border-zinc-950 text-zinc-955 dark:border-white dark:text-white"
@@ -1690,7 +1835,7 @@ export function ProductOverrideTabs({
           </span>
         </button>
         <button
-          onClick={() => setActiveTab("media")}
+          onClick={() => handleTabSwitch("media")}
           className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer ${
             activeTab === "media"
               ? "border-zinc-950 text-zinc-955 dark:border-white dark:text-white"
@@ -1705,7 +1850,7 @@ export function ProductOverrideTabs({
           </span>
         </button>
         <button
-          onClick={() => setActiveTab("certs")}
+          onClick={() => handleTabSwitch("certs")}
           className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer ${
             activeTab === "certs"
               ? "border-zinc-950 text-zinc-955 dark:border-white dark:text-white"
@@ -1715,7 +1860,7 @@ export function ProductOverrideTabs({
           {isComplianceV1Enabled() ? "규제 및 인허가" : "인허가 & 보증서"}
         </button>
         <button
-          onClick={() => setActiveTab("curation")}
+          onClick={() => handleTabSwitch("curation")}
           className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer whitespace-nowrap ${
             activeTab === "curation"
               ? "border-zinc-950 text-zinc-955 dark:border-white dark:text-white"
@@ -1730,7 +1875,7 @@ export function ProductOverrideTabs({
           </span>
         </button>
         <button
-          onClick={() => setActiveTab("evaluation")}
+          onClick={() => handleTabSwitch("evaluation")}
           data-testid="product-detail-tab-evaluation"
           className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer whitespace-nowrap ${
             activeTab === "evaluation"
@@ -1746,7 +1891,7 @@ export function ProductOverrideTabs({
           </span>
         </button>
         <button
-          onClick={() => setActiveTab("history")}
+          onClick={() => handleTabSwitch("history")}
           className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer ${
             activeTab === "history"
               ? "border-zinc-950 text-zinc-955 dark:border-white dark:text-white"
@@ -1779,6 +1924,7 @@ export function ProductOverrideTabs({
                 <div className="space-y-1.5">
                   <label className="text-[11px] font-bold text-zinc-650 dark:text-zinc-400">제품 선정 상태</label>
                   <select
+                    data-testid="basic-selection-status-select"
                     value={selectionStatus}
                     onChange={(e) => handleSelectionStatusChange(e.target.value)}
                     className="w-full rounded border border-zinc-200 p-2.5 text-xs text-zinc-900 bg-white dark:border-zinc-850 dark:bg-zinc-950 dark:text-white focus:border-zinc-950 outline-none font-bold"
@@ -1796,6 +1942,7 @@ export function ProductOverrideTabs({
                 <div className="space-y-1.5">
                   <label className="text-[11px] font-bold text-zinc-650 dark:text-zinc-455">운영 상태 (Operational Status)</label>
                   <select
+                    data-testid="basic-trading-status-select"
                     value={tradingStatus}
                     onChange={(e) => setTradingStatus(e.target.value)}
                     className="w-full rounded border border-zinc-200 p-2.5 text-xs text-zinc-900 bg-white dark:border-zinc-850 dark:bg-zinc-955 dark:text-white focus:border-zinc-950 outline-none font-bold"
@@ -4061,15 +4208,21 @@ export function ProductOverrideTabs({
           </div>
         )}
 
-        {/* Evaluation Tab (KSN-EVAL-003) */}
+        {/* Evaluation Tab (KSN-EVAL-003 / KSN-EVAL-006) */}
         {activeTab === "evaluation" && (
           <div className="space-y-6">
             <ProductEvaluationTab
+              ref={evaluationTabRef}
               productId={product.id}
               initialData={initialEvaluationData}
               initialLoadError={initialEvaluationError}
               onDirtyChange={setIsEvaluationDirty}
-              onOpenComplianceTab={() => setActiveTab("certs")}
+              onOpenComplianceTab={() => handleTabSwitch("certs")}
+              selectionStatus={selectionStatus}
+              tradingStatus={tradingStatus}
+              onUpdateProductStatus={handleSyncProductStatus}
+              isUpdatingProductStatus={isUpdatingProductStatus}
+              productStatusFeedback={productStatusFeedback}
             />
           </div>
         )}

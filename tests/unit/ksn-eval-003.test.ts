@@ -73,9 +73,9 @@ describe("KSN-EVAL-003: Product Detail Evaluation Tab & Assessment UI", () => {
       expect(tabsSource).toContain("EVALUATION_TAB_QUERY");
       expect(tabsSource).toContain('data-testid="product-detail-tab-evaluation"');
 
-      const curationIdx = tabsSource.indexOf('setActiveTab("curation")');
-      const evaluationIdx = tabsSource.indexOf('setActiveTab("evaluation")');
-      const historyIdx = tabsSource.indexOf('setActiveTab("history")');
+      const curationIdx = tabsSource.indexOf('handleTabSwitch("curation")');
+      const evaluationIdx = tabsSource.indexOf('handleTabSwitch("evaluation")');
+      const historyIdx = tabsSource.indexOf('handleTabSwitch("history")');
 
       expect(curationIdx).toBeGreaterThan(-1);
       expect(evaluationIdx).toBeGreaterThan(curationIdx);
@@ -264,7 +264,7 @@ describe("KSN-EVAL-003: Product Detail Evaluation Tab & Assessment UI", () => {
       }
     });
 
-    it("blocks COMPLETE when criteria, overallComment, or recommendation are missing", () => {
+    it("blocks COMPLETE when criteria or recommendation are missing, and allows optional overallComment (KSN-EVAL-006)", () => {
       const partial = validateEvaluationSaveInput({
         productId: "prod-missing",
         mode: "COMPLETE",
@@ -277,7 +277,6 @@ describe("KSN-EVAL-003: Product Detail Evaluation Tab & Assessment UI", () => {
       if (!partial.ok) {
         expect(partial.errorCode).toBe("INCOMPLETE_CRITERIA");
         expect(partial.missingCriteriaIds?.length).toBe(14);
-        expect(partial.issues.some((i) => i.code === "MISSING_OVERALL_COMMENT")).toBe(true);
         expect(partial.issues.some((i) => i.code === "MISSING_RECOMMENDATION")).toBe(true);
       }
 
@@ -289,9 +288,10 @@ describe("KSN-EVAL-003: Product Detail Evaluation Tab & Assessment UI", () => {
         overallComment: "   ",
         recommendation: "CONDITIONAL",
       });
-      expect(noComment.ok).toBe(false);
-      if (!noComment.ok) {
-        expect(noComment.errorCode).toBe("MISSING_OVERALL_COMMENT");
+      expect(noComment.ok).toBe(true);
+      if (noComment.ok) {
+        expect(noComment.status).toBe("COMPLETED");
+        expect(noComment.overallComment).toBeNull();
       }
 
       const noRec = validateEvaluationSaveInput({

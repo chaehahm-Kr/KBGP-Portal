@@ -414,7 +414,7 @@ describe("KSN-EVAL-002 — Evaluation Rubric, Scoring Engine & Server Actions", 
     expect(validation.missingCriteriaIds).toEqual(["UC-02"]);
   });
 
-  it("8. blocks COMPLETE save when overallComment is missing or whitespace", () => {
+  it("8. allows COMPLETE save when overallComment is missing or whitespace (KSN-EVAL-006 optional)", () => {
     const validation = validateEvaluationSaveInput({
       productId: "prod-1",
       mode: "COMPLETE",
@@ -424,9 +424,11 @@ describe("KSN-EVAL-002 — Evaluation Rubric, Scoring Engine & Server Actions", 
       expectedVersion: 0,
     });
 
-    expect(validation.ok).toBe(false);
-    if (validation.ok) return;
-    expect(validation.errorCode).toBe("MISSING_OVERALL_COMMENT");
+    expect(validation.ok).toBe(true);
+    if (!validation.ok) return;
+    expect(validation.status).toBe("COMPLETED");
+    expect(validation.overallComment).toBeNull();
+    expect(validation.recommendation).toBe("PRIORITY");
   });
 
   it("9. blocks COMPLETE save when recommendation is missing", () => {
