@@ -7,8 +7,13 @@ import { PRODUCT_CATEGORY_LABEL, type ProductCategory } from "@/lib/product/type
 import { adminUpdateProductOverrides, adminBulkSoftDeleteProducts, adminRestoreProduct } from "@/lib/product/admin-actions";
 import { formatEasternDate } from "@/lib/utils/timezone";
 import { NewBadge } from "@/components/admin/new-badge";
+import { buildEvaluationDeepLink, formatEvaluationScore } from "@/lib/evaluation/scoring";
+import type { EvaluationStatus, ProductListingEvaluationSummary } from "@/lib/evaluation/types";
 
-interface AdminProductItem {
+export type EvaluationStatusFilter = "all" | EvaluationStatus;
+export type EvaluationSortOption = "default" | "score_desc" | "score_asc";
+
+export interface AdminProductItem {
   id: string;
   name: string;
   display_name: string;
@@ -44,6 +49,203 @@ interface AdminProductItem {
   last_updated_by_name?: string | null;
   last_updated_source?: string | null;
   admin_read_at?: string | null;
+  evaluation?: ProductListingEvaluationSummary | null;
+}
+
+export interface ProductEvaluationDisplay {
+  status: EvaluationStatus;
+  completedScore: number | null;
+  displayText: string;
+  isCompleted: boolean;
+  isClickable: boolean;
+  deepLinkHref: string;
+}
+
+/**
+ * Resolves listing display contract for a product's Evaluation column.
+ * - COMPLETED: numeric string only (e.g. "87.5", "92", "100"), never "/100"
+ * - IN_PROGRESS: "In Progress", never exposes partial score
+ * - NOT_EVALUATED: "—"
+ */
+export function resolveProductEvaluationDisplay(
+  productId: string,
+  evaluation?: ProductListingEvaluationSummary | null
+): ProductEvaluationDisplay {
+  const deepLinkHref = buildEvaluationDeepLink(productId);
+  const status: EvaluationStatus =
+    evaluation?.status === "COMPLETED" || evaluation?.status === "IN_PROGRESS"
+      ? evaluation.status
+      : "NOT_EVALUATED";
+
+  if (
+    status === "COMPLETED" &&
+    evaluation?.completedScore !== null &&
+    evaluation?.completedScore !== undefined &&
+    !Number.isNaN(Number(evaluation.completedScore))
+  ) {
+    const numericScore = Number(evaluation.completedScore);
+    const rawDisplay = evaluation.displayScore?.trim();
+    const displayText =
+      rawDisplay && !rawDisplay.includes("/")
+        ? rawDisplay
+        : formatEvaluationScore(numericScore);
+
+    return {
+      status: "COMPLETED",
+      completedScore: numericScore,
+      displayText,
+      isCompleted: true,
+      isClickable: true,
+      deepLinkHref,
+    };
+  }
+
+  if (status === "IN_PROGRESS") {
+    return {
+      status: "IN_PROGRESS",
+      completedScore: null,
+      displayText: "In Progress",
+      isCompleted: false,
+      isClickable: true,
+      deepLinkHref,
+    };
+  }
+
+  return {
+    status: "NOT_EVALUATED",
+    completedScore: null,
+    displayText: "—",
+    isCompleted: false,
+    isClickable: false,
+    deepLinkHref,
+  };
+}
+
+export interface AdminProductsFilterSortOptions {
+  searchTerm: string;
+  selectedBrandFilter: string;
+  selectedCategory: string;
+  selectedRegStatuses: string[];
+  selectedSelectionStatus: string;
+  selectedTradingStatus: string;
+  selectedEvaluationStatus: EvaluationStatusFilter;
+  evaluationSort: EvaluationSortOption;
+}
+
+/**
+ * Pure filter + sort pipeline for Admin Products Listing.
+ * Sorting by score only sorts COMPLETED evaluations by numeric completedScore,
+ * while consistently placing non-completed products (IN_PROGRESS / NOT_EVALUATED)
+ * after completed items in stable order.
+ */
+export function filterAndSortAdminProducts(
+  products: AdminProductItem[],
+  options: AdminProductsFilterSortOptions
+): AdminProductItem[] {
+  const {
+    searchTerm,
+    selectedBrandFilter,
+    selectedCategory,
+    selectedRegStatuses,
+    selectedSelectionStatus,
+    selectedTradingStatus,
+    selectedEvaluationStatus,
+    evaluationSort,
+  } = options;
+
+  const searchLower = searchTerm.toLowerCase();
+  const brandLower = selectedBrandFilter.trim().toLowerCase();
+
+  const filtered = products.filter((product) => {
+    // 1. Search filter
+    const matchesSearch =
+      product.display_name.toLowerCase().includes(searchLower) ||
+      (product.display_manufacture_sku || product.manufacture_sku || "").toLowerCase().includes(searchLower) ||
+      (product.letusto_sku || "").toLowerCase().includes(searchLower) ||
+      (product.parent_sku || "").toLowerCase().includes(searchLower) ||
+      (product.child_sku || "").toLowerCase().includes(searchLower) ||
+      product.companyName.toLowerCase().includes(searchLower) ||
+      product.brandName.toLowerCase().includes(searchLower);
+
+    // 1.5. Brand filter (UUID, brand_code, or brand name)
+    const matchesBrand = (() => {
+      if (!brandLower) return true;
+      return (
+        product.brand_id.toLowerCase() === brandLower ||
+        (product.brandCode || "").toLowerCase() === brandLower ||
+        product.brandName.toLowerCase().includes(brandLower)
+      );
+    })();
+
+    // 2. Category filter
+    const matchesCategory =
+      selectedCategory === "all" || product.category === selectedCategory;
+
+    // 3. 제품 등록 상태 복수 선택 필터링
+    const matchesRegStatus = (() => {
+      if (selectedRegStatuses.includes("active") && !product.deleted_at && !product.is_draft) return true;
+      if (selectedRegStatuses.includes("draft") && !product.deleted_at && product.is_draft) return true;
+      if (selectedRegStatuses.includes("deleted") && product.deleted_at) return true;
+      return false;
+    })();
+
+    // 4. 제품 선정 상태 필터링
+    const matchesSelectionStatus =
+      selectedSelectionStatus === "all" || product.selection_status === selectedSelectionStatus;
+
+    // 5. 운영 상태 필터링
+    const matchesTradingStatus =
+      selectedTradingStatus === "all" || product.trading_status === selectedTradingStatus;
+
+    // 6. Evaluation 상태 필터링
+    const evalDisplay = resolveProductEvaluationDisplay(product.id, product.evaluation);
+    const matchesEvaluationStatus =
+      selectedEvaluationStatus === "all" || evalDisplay.status === selectedEvaluationStatus;
+
+    return (
+      matchesSearch &&
+      matchesBrand &&
+      matchesCategory &&
+      matchesRegStatus &&
+      matchesSelectionStatus &&
+      matchesTradingStatus &&
+      matchesEvaluationStatus
+    );
+  });
+
+  if (evaluationSort === "default") {
+    return filtered;
+  }
+
+  return filtered
+    .map((product, index) => {
+      const evalDisplay = resolveProductEvaluationDisplay(product.id, product.evaluation);
+      return {
+        product,
+        index,
+        completedScore: evalDisplay.isCompleted ? evalDisplay.completedScore : null,
+      };
+    })
+    .sort((a, b) => {
+      const aHasScore = a.completedScore !== null;
+      const bHasScore = b.completedScore !== null;
+
+      // Completed evaluations always appear before non-completed items
+      if (aHasScore && !bHasScore) return -1;
+      if (!aHasScore && bHasScore) return 1;
+
+      if (aHasScore && bHasScore) {
+        const diff =
+          evaluationSort === "score_desc"
+            ? (b.completedScore as number) - (a.completedScore as number)
+            : (a.completedScore as number) - (b.completedScore as number);
+        if (diff !== 0) return diff;
+      }
+
+      // Consistent deterministic tie-break / order for non-completed products
+      return a.index - b.index;
+    })
+    .map((entry) => entry.product);
 }
 
 interface AdminProductsListProps {
@@ -128,6 +330,10 @@ export function AdminProductsList({ initialProducts }: AdminProductsListProps) {
 
   // 3. 운영 상태 필터 (디폴트: All)
   const [selectedTradingStatus, setSelectedTradingStatus] = useState<string>("all");
+
+  // 4. Evaluation 상태 필터 (디폴트: All) 및 점수 정렬 (디폴트: 기본순)
+  const [selectedEvaluationStatus, setSelectedEvaluationStatus] = useState<EvaluationStatusFilter>("all");
+  const [evaluationSort, setEvaluationSort] = useState<EvaluationSortOption>("default");
 
   // 복수 선택 토글 핸들러
   const handleRegStatusToggle = (status: string) => {
@@ -234,50 +440,15 @@ export function AdminProductsList({ initialProducts }: AdminProductsListProps) {
     }
   };
 
-  const filteredProducts = products.filter((product) => {
-    // 1. Search filter
-    const searchLower = searchTerm.toLowerCase();
-    const matchesSearch =
-      product.display_name.toLowerCase().includes(searchLower) ||
-      (product.display_manufacture_sku || product.manufacture_sku || "").toLowerCase().includes(searchLower) ||
-      (product.letusto_sku || "").toLowerCase().includes(searchLower) ||
-      (product.parent_sku || "").toLowerCase().includes(searchLower) ||
-      (product.child_sku || "").toLowerCase().includes(searchLower) ||
-      product.companyName.toLowerCase().includes(searchLower) ||
-      product.brandName.toLowerCase().includes(searchLower);
-
-    // 1.5. Brand filter (UUID, brand_code, or brand name)
-    const matchesBrand = (() => {
-      if (!selectedBrandFilter) return true;
-      const bLower = selectedBrandFilter.trim().toLowerCase();
-      return (
-        product.brand_id.toLowerCase() === bLower ||
-        (product.brandCode || "").toLowerCase() === bLower ||
-        product.brandName.toLowerCase().includes(bLower)
-      );
-    })();
-
-    // 2. Category filter
-    const matchesCategory =
-      selectedCategory === "all" || product.category === selectedCategory;
-
-    // 3. 제품 등록 상태 복수 선택 필터링
-    const matchesRegStatus = (() => {
-      if (selectedRegStatuses.includes("active") && !product.deleted_at && !product.is_draft) return true;
-      if (selectedRegStatuses.includes("draft") && !product.deleted_at && product.is_draft) return true;
-      if (selectedRegStatuses.includes("deleted") && product.deleted_at) return true;
-      return false;
-    })();
-
-    // 4. 제품 선정 상태 필터링
-    const matchesSelectionStatus =
-      selectedSelectionStatus === "all" || product.selection_status === selectedSelectionStatus;
-
-    // 5. 운영 상태 필터링
-    const matchesTradingStatus =
-      selectedTradingStatus === "all" || product.trading_status === selectedTradingStatus;
-
-    return matchesSearch && matchesBrand && matchesCategory && matchesRegStatus && matchesSelectionStatus && matchesTradingStatus;
+  const filteredProducts = filterAndSortAdminProducts(products, {
+    searchTerm,
+    selectedBrandFilter,
+    selectedCategory,
+    selectedRegStatuses,
+    selectedSelectionStatus,
+    selectedTradingStatus,
+    selectedEvaluationStatus,
+    evaluationSort,
   });
 
   const allFilteredIds = filteredProducts.map((p) => p.id);
@@ -393,10 +564,24 @@ export function AdminProductsList({ initialProducts }: AdminProductsListProps) {
               ))}
             </select>
           </div>
+
+          {/* Evaluation Score Sort Dropdown */}
+          <div className="w-full md:w-48">
+            <select
+              aria-label="Evaluation 정렬"
+              value={evaluationSort}
+              onChange={(e) => setEvaluationSort(e.target.value as EvaluationSortOption)}
+              className="w-full rounded-lg border border-zinc-200 p-2.5 text-xs outline-none bg-white dark:border-zinc-800 dark:bg-zinc-950 dark:text-white focus:border-zinc-950 dark:focus:border-white transition-all"
+            >
+              <option value="default">정렬: 기본순</option>
+              <option value="score_desc">Highest Score</option>
+              <option value="score_asc">Lowest Score</option>
+            </select>
+          </div>
         </div>
 
-        {/* 4. Overhauled Filters Grid (3 Columns) */}
-        <div className="border-t border-zinc-150 pt-4 dark:border-zinc-850 grid grid-cols-1 md:grid-cols-3 gap-6">
+        {/* 4. Overhauled Filters Grid (4 Columns on xl, 2 on md) */}
+        <div className="border-t border-zinc-150 pt-4 dark:border-zinc-850 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
           
           {/* ① 제품 등록 상태 필터 */}
           <div className="flex flex-col gap-2 text-xs">
@@ -478,7 +663,36 @@ export function AdminProductsList({ initialProducts }: AdminProductsListProps) {
             </div>
           </div>
 
-          {/* ③ 운영 상태 필터 */}
+          {/* ③ Evaluation 상태 필터 */}
+          <div className="flex flex-col gap-2 text-xs">
+            <span className="font-bold text-zinc-400 dark:text-zinc-500">Evaluation Status</span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {[
+                { id: "all" as const, label: "All" },
+                { id: "NOT_EVALUATED" as const, label: "Not Evaluated" },
+                { id: "IN_PROGRESS" as const, label: "In Progress" },
+                { id: "COMPLETED" as const, label: "Completed" },
+              ].map((tab) => {
+                const isSelected = selectedEvaluationStatus === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSelectedEvaluationStatus(tab.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+                      isSelected
+                        ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950"
+                        : "bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100 dark:bg-zinc-950 dark:text-zinc-400 dark:border-zinc-850"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* ④ 운영 상태 필터 */}
           <div className="flex flex-col gap-2 text-xs">
             <span className="font-bold text-zinc-400 dark:text-zinc-500">운영 상태</span>
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -532,7 +746,7 @@ export function AdminProductsList({ initialProducts }: AdminProductsListProps) {
               </span>
             )}
           </div>
-          {(searchTerm || selectedBrandFilter || selectedCategory !== "all" || selectedRegStatuses.length !== 2 || !selectedRegStatuses.includes("active") || !selectedRegStatuses.includes("draft") || selectedSelectionStatus !== "all" || selectedTradingStatus !== "all") && (
+          {(searchTerm || selectedBrandFilter || selectedCategory !== "all" || selectedRegStatuses.length !== 2 || !selectedRegStatuses.includes("active") || !selectedRegStatuses.includes("draft") || selectedSelectionStatus !== "all" || selectedTradingStatus !== "all" || selectedEvaluationStatus !== "all" || evaluationSort !== "default") && (
             <button
               type="button"
               onClick={() => {
@@ -542,6 +756,8 @@ export function AdminProductsList({ initialProducts }: AdminProductsListProps) {
                 setSelectedRegStatuses(["active", "draft"]);
                 setSelectedSelectionStatus("all");
                 setSelectedTradingStatus("all");
+                setSelectedEvaluationStatus("all");
+                setEvaluationSort("default");
               }}
               className="text-zinc-900 hover:underline dark:text-zinc-250 font-semibold cursor-pointer"
             >
@@ -604,6 +820,7 @@ export function AdminProductsList({ initialProducts }: AdminProductsListProps) {
                 <th className="px-3.5 py-3 whitespace-nowrap min-w-[85px]">속성 완성도</th>
                 <th className="px-3.5 py-3 whitespace-nowrap min-w-[95px]">등록 상태</th>
                 <th className="px-3.5 py-3 whitespace-nowrap min-w-[90px]">선정 상태</th>
+                <th className="px-3.5 py-3 whitespace-nowrap min-w-[95px] text-center">Evaluation</th>
                 <th className="px-3.5 py-3 whitespace-nowrap min-w-[90px]">운영 상태</th>
                 <th className="px-3.5 py-3 whitespace-nowrap min-w-[105px]">최종 수정</th>
                 <th className="sticky right-0 z-10 bg-zinc-50 dark:bg-zinc-900/95 px-3.5 py-3 whitespace-nowrap text-right min-w-[95px] shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.05)] dark:shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.3)]">
@@ -616,6 +833,7 @@ export function AdminProductsList({ initialProducts }: AdminProductsListProps) {
                 const isSelected = product.selection_status === "SELECTED";
                 const isChecked = selectedIds.has(product.id);
                 const percent = product.category_completion?.completionPercent ?? product.completeness_rate ?? 0;
+                const evalDisplay = resolveProductEvaluationDisplay(product.id, product.evaluation);
                 return (
                   <tr
                     key={product.id}
@@ -781,6 +999,36 @@ export function AdminProductsList({ initialProducts }: AdminProductsListProps) {
                       </select>
                     </td>
 
+                    {/* ②-1 Evaluation 점수 / 상태 */}
+                    <td className="px-3.5 py-3 align-middle min-w-[95px] whitespace-nowrap text-center">
+                      {evalDisplay.isCompleted ? (
+                        <Link
+                          href={evalDisplay.deepLinkHref}
+                          data-testid={`evaluation-score-${product.id}`}
+                          className="inline-flex items-center justify-center rounded-md border border-indigo-200 bg-indigo-50/90 px-2.5 py-1 text-xs font-extrabold font-mono tabular-nums text-indigo-700 hover:bg-indigo-100 hover:border-indigo-300 dark:border-indigo-800/80 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-900/60 transition-colors"
+                          title="Evaluation 상세 보기"
+                        >
+                          {evalDisplay.displayText}
+                        </Link>
+                      ) : evalDisplay.status === "IN_PROGRESS" ? (
+                        <Link
+                          href={evalDisplay.deepLinkHref}
+                          data-testid={`evaluation-in-progress-${product.id}`}
+                          className="inline-flex items-center justify-center rounded-md border border-amber-200 bg-amber-50/80 px-2 py-0.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-100 hover:border-amber-300 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/50 transition-colors whitespace-nowrap"
+                          title="진행 중인 Evaluation 이어서 작성"
+                        >
+                          In Progress
+                        </Link>
+                      ) : (
+                        <span
+                          data-testid={`evaluation-empty-${product.id}`}
+                          className="text-xs font-medium text-zinc-400 dark:text-zinc-600 select-none"
+                        >
+                          —
+                        </span>
+                      )}
+                    </td>
+
                     {/* ③ 제품 운영 상태 인라인 셀렉터 */}
                     <td className="px-3.5 py-3 align-middle min-w-[90px] whitespace-nowrap">
                       <select
@@ -838,7 +1086,7 @@ export function AdminProductsList({ initialProducts }: AdminProductsListProps) {
               {filteredProducts.length === 0 && (
                 <tr>
                   <td
-                    colSpan={12}
+                    colSpan={14}
                     className="px-6 py-12 text-center text-zinc-400 dark:text-zinc-500"
                   >
                     일치하는 등록 제품이 존재하지 않습니다.
