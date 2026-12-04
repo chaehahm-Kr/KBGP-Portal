@@ -10,6 +10,7 @@ import { resolveProductName } from "@/lib/product/name-resolver";
 import { adminGetBatchProductEvaluations } from "@/lib/evaluation/actions";
 import { toProductListingEvaluationSummary } from "@/lib/evaluation/scoring";
 import type { ProductListingEvaluationSummary } from "@/lib/evaluation/types";
+import { fetchAllRows } from "@/lib/supabase/fetch-all";
 
 export const metadata: Metadata = {
   title: "제품 관리 | K SELECT NETWORK 어드민",
@@ -20,10 +21,15 @@ export default async function AdminProductsPage() {
   const admin = createAdminClient();
 
   // 1. Fetch all products from all companies
-  const { data: products } = await admin
-    .from("products")
-    .select("*")
-    .order("created_at", { ascending: false });
+  // PROD-DATA-SYNC-001: 1,000행 제한에 잘리지 않도록 끝까지 가져온다
+  const { data: products } = await fetchAllRows<any>((from, to) =>
+    admin
+      .from("products")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: true })
+      .range(from, to)
+  );
 
   // 2. Fetch all companies for name mapping
   const { data: companies } = await admin
@@ -56,10 +62,14 @@ export default async function AdminProductsPage() {
   };
 
   // 5. Fetch first images (lowest position) for products to display thumbnail
-  const { data: productImages } = await admin
-    .from("product_images")
-    .select("id, product_id, storage_path, position")
-    .order("position", { ascending: true });
+  const { data: productImages } = await fetchAllRows<any>((from, to) =>
+    admin
+      .from("product_images")
+      .select("id, product_id, storage_path, position")
+      .order("position", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, to)
+  );
 
   // 6. Fetch batch category & attribute completion status (Single Source of Truth)
   let categoryCompletions = new Map<string, any>();

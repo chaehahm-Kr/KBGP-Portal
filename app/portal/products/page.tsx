@@ -8,6 +8,7 @@ import { evaluateProductRegistrationStatus } from "@/lib/product/registration-st
 import { resolveEffectiveSku, cleanPlaceholderName } from "@/lib/product/types";
 import { hasPortalPermission } from "@/lib/company/permissions";
 import { AccessDeniedView } from "@/components/portal/access-denied";
+import { resolveProductName } from "@/lib/product/name-resolver";
 
 export const metadata: Metadata = {
   title: "제품 관리 | 파트너 포털",
@@ -102,7 +103,8 @@ export default async function ProductsPage() {
         const effectiveManufactureSku = resolveEffectiveSku(adminOverrides.manufacture_sku, p.manufacture_sku);
 
         const catCompletion = categoryCompletions.get(p.id) || null;
-        const hasImages = photoUrls.length > 0;
+        // PROD-DATA-SYNC-001: Admin 과 같은 기준 — 이미지 행이 있으면 이미지 있음(주소 발급 실패와 무관)
+        const hasImages = prodImages.length > 0;
 
         const effectiveDeletedAt = (p as any).deleted_at || (p.price_additional_info as any)?.deleted_at || null;
 
@@ -143,8 +145,8 @@ export default async function ProductsPage() {
           categoryCompletion: catCompletion,
         });
 
-        const cleanName = cleanPlaceholderName(adminOverrides.name_en) ||
-                          cleanPlaceholderName(p.name_en) ||
+        // PROD-DATA-SYNC-001: Admin 과 같은 제품명 규칙(resolveProductName: Admin/Trading 영문 덮어쓰기 → 영문명 → 기본명)
+        const cleanName = cleanPlaceholderName(resolveProductName(p)) ||
                           cleanPlaceholderName(adminOverrides.name) ||
                           cleanPlaceholderName(p.name);
 

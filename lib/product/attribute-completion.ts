@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyPortalSession } from "@/lib/auth/dal";
 import { isRegulatoryAttributeRelocated } from "@/lib/compliance/v1-feature-gate";
+import { fetchAllRows, chunk } from "@/lib/supabase/fetch-all";
 
 async function getEffectiveClient(customClient?: any) {
   if (customClient) return customClient;
@@ -289,10 +290,22 @@ export async function getBatchProductCategoryCompletions(
   });
 
   // 4. Fetch all saved attribute values for these products
-  const { data: allSavedValues } = await supabase
-    .from("product_attribute_values")
-    .select("product_id, attribute_code, value_json")
-    .in("product_id", productIds);
+  // PROD-DATA-SYNC-001: 1,000행 제한에 잘리지 않도록 제품 묶음별로 나눠 끝까지 가져온다
+  // (예전에는 전체 회사 제품을 보는 Admin 목록에서 값이 잘려 완성도가 낮게 나왔다).
+  const allSavedValues: any[] = [];
+  for (const idChunk of chunk(productIds)) {
+    const { data, error } = await fetchAllRows<any>((from, to) =>
+      supabase
+        .from("product_attribute_values")
+        .select("product_id, attribute_code, value_json")
+        .in("product_id", idChunk)
+        .order("product_id", { ascending: true })
+        .order("attribute_code", { ascending: true })
+        .range(from, to)
+    );
+    if (error) console.warn("[attribute-completion] attribute values load failed:", error.message);
+    allSavedValues.push(...data);
+  }
 
   const productValuesMap = new Map<string, Map<string, any>>();
   (allSavedValues || []).forEach((row: any) => {
