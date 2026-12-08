@@ -50,6 +50,7 @@ import {
 import { EmailCampaignsView } from "./email-campaigns-view";
 import { CampaignResultsView } from "./campaign-results-view";
 import { SourcingImportHeader } from "./sourcing-import-header";
+import { ExcelBulkImportWorkspace } from "./excel-bulk-import-workspace";
 import { createBlankManualDraft } from "@/lib/brand-sourcing";
 import type { SourcingProvider } from "@/lib/brand-sourcing/types";
 
@@ -148,7 +149,8 @@ export default function BrandMarketingView({
   // --------------------------------------------------------------------------
   // TAB 1: IMPORT & REVIEW STATE
   // --------------------------------------------------------------------------
-  const [importMode, setImportMode] = useState<"PARSING" | "MANUAL">("PARSING");
+  const [importMode, setImportMode] = useState<"PARSING" | "MANUAL" | "EXCEL_BULK">("PARSING");
+  const [excelBulkInitialShowHistory, setExcelBulkInitialShowHistory] = useState(false);
   const [selectedSourceProvider, setSelectedSourceProvider] = useState<SourcingProvider>("INTERCHARM");
   const [sourceUrl, setSourceUrl] = useState("");
   const [enrichWebsite, setEnrichWebsite] = useState(true);
@@ -1500,7 +1502,17 @@ export default function BrandMarketingView({
           />
 
           {/* Review Workspace when draft is extracted */}
-          {reviewedDraft ? (
+          {/* KSN-BM-BULK-001: Excel Bulk Import, Review & Registration Workspace */}
+          {importMode === "EXCEL_BULK" ? (
+            <ExcelBulkImportWorkspace
+              initialShowHistory={excelBulkInitialShowHistory}
+              onGoToBrandList={() => {
+                setActiveTab("list");
+                setCurrentPage(1);
+                refreshBrandList(1, pageSize);
+              }}
+            />
+          ) : reviewedDraft ? (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* LEFT & CENTER: DRAFT DETAILS WORKSPACE (2 Cols) */}
               <div className="lg:col-span-2 space-y-6">
@@ -3011,6 +3023,39 @@ export default function BrandMarketingView({
             >
               Filter
             </button>
+
+            {/* KSN-BM-BULK-001: Excel Bulk Import Toolbar Actions */}
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
+              <a
+                href="/api/admin/brand-marketing/bulk-template"
+                download="KSelect_Brand_Marketing_Bulk_Import_Template.xlsx"
+                className="px-2.5 py-1.5 text-xs font-semibold rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-800 dark:text-zinc-100 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
+              >
+                📥 Excel Template
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setExcelBulkInitialShowHistory(false);
+                  setImportMode("EXCEL_BULK");
+                  setActiveTab("import");
+                }}
+                className="px-2.5 py-1.5 text-xs font-semibold rounded bg-indigo-600 text-white hover:bg-indigo-700 transition-colors cursor-pointer"
+              >
+                📊 Bulk Import
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExcelBulkInitialShowHistory(true);
+                  setImportMode("EXCEL_BULK");
+                  setActiveTab("import");
+                }}
+                className="px-2.5 py-1.5 text-xs font-medium rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                🕒 Import History
+              </button>
+            </div>
 
             {/* Bulk Delete / Restore Buttons (ADM-BSRC-013) */}
             {selectedCompanyIds.length > 0 && (

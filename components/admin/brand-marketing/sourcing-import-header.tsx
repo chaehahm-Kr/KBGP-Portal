@@ -5,8 +5,8 @@ import { SourcingProvider } from "@/lib/brand-sourcing/types";
 import { sourceRegistry } from "@/lib/brand-sourcing/source-registry";
 
 export interface SourcingImportHeaderProps {
-  importMode: "PARSING" | "MANUAL";
-  onModeChange: (mode: "PARSING" | "MANUAL") => void;
+  importMode: "PARSING" | "MANUAL" | "EXCEL_BULK";
+  onModeChange: (mode: "PARSING" | "MANUAL" | "EXCEL_BULK") => void;
 
   selectedProvider: SourcingProvider;
   onProviderChange: (provider: SourcingProvider) => void;
@@ -88,12 +88,14 @@ export function SourcingImportHeader({
           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
             {importMode === "PARSING"
               ? "전시회 참가업체 상세 URL을 입력해 기업, 브랜드, 제품 및 담당자 정보를 자동 파싱합니다."
+              : importMode === "EXCEL_BULK"
+              ? "엑셀 템플릿(.xlsx)으로 최대 1,000개 회사·담당자·브랜드를 일괄 검증·수정·중복 해결 후 등록합니다."
               : "전시회 URL 없이 신규 기업 및 브랜드를 직접 검토 워크스페이스에 입력하여 등록합니다."}
           </p>
         </div>
 
         {/* Mode Switcher Tabs */}
-        <div className="inline-flex rounded-lg p-0.5 bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 shrink-0">
+        <div className="inline-flex flex-wrap rounded-lg p-0.5 bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 shrink-0">
           <button
             type="button"
             onClick={() => onModeChange("PARSING")}
@@ -118,6 +120,17 @@ export function SourcingImportHeader({
             }`}
           >
             ✍️ 직접 등록 (Manual Entry)
+          </button>
+          <button
+            type="button"
+            onClick={() => onModeChange("EXCEL_BULK")}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+              importMode === "EXCEL_BULK"
+                ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs font-semibold"
+                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+            }`}
+          >
+            📊 엑셀 대량 등록 (Excel Bulk)
           </button>
         </div>
       </div>
