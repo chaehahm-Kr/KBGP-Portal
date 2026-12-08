@@ -24,6 +24,9 @@ export async function GET() {
       },
     });
   } catch (err: any) {
+    if (err?.digest && String(err.digest).startsWith("NEXT_REDIRECT")) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const message = err?.message || "Unauthorized";
     const status = message.includes("Unauthorized") || message.includes("SECURITY") ? 403 : 500;
     return NextResponse.json({ error: message }, { status });
