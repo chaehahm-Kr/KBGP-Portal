@@ -6,6 +6,7 @@
 
 export type CampaignLanguage = "ko" | "en" | "bilingual";
 export type DesignFormat = "responsive-html" | "image-led-html";
+export type SecondaryCtaLinkType = "marketing-resource" | "custom-url";
 
 export interface CampaignBrief {
   // Six Primary Business Inputs
@@ -25,6 +26,12 @@ export interface CampaignBrief {
   brandColors?: string;
   supportingDocuments?: string;
   referenceLinks?: string;
+  // KSN-BM-EMAIL-004: Secondary CTA ON/OFF & Marketing Resource Integration
+  secondaryCtaEnabled?: boolean;
+  secondaryCtaType?: SecondaryCtaLinkType;
+  secondaryCtaResourceId?: string;
+  secondaryCtaResourceSlug?: string;
+  secondaryCtaResourceName?: string;
   secondaryCtaText?: string;
   secondaryCtaUrl?: string;
   additionalInstructions?: string;

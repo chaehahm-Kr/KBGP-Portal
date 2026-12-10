@@ -63,6 +63,11 @@ export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const host = request.headers.get("host") || "";
 
+  // KSN-BM-EMAIL-004: Public Marketing PDF resources bypass auth/session checks completely
+  if (pathname.startsWith("/resources/")) {
+    return NextResponse.next();
+  }
+
   request.headers.set("x-url", pathname);
   let supabaseResponse = NextResponse.next({
     request: {

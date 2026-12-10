@@ -49,6 +49,7 @@ import {
 } from "@/lib/brand-sourcing/actions";
 import { EmailCampaignsView } from "./email-campaigns-view";
 import { CampaignResultsView } from "./campaign-results-view";
+import { MarketingResourcesView } from "./marketing-resources-view";
 import { SourcingImportHeader } from "./sourcing-import-header";
 import { ExcelBulkImportWorkspace } from "./excel-bulk-import-workspace";
 import { createBlankManualDraft } from "@/lib/brand-sourcing";
@@ -64,7 +65,7 @@ interface BrandMarketingViewProps {
   initialStaff: StaffMemberOption[];
   initialCandidates: any[];
   initialTotal: number;
-  initialTab?: "import" | "list" | "campaigns" | "results";
+  initialTab?: "import" | "list" | "campaigns" | "results" | "resources";
   initialCompanyId?: string | null;
   initialView?: "campaigns" | "library" | "footer" | "suppression";
 }
@@ -116,8 +117,8 @@ export default function BrandMarketingView({
   const tabParam = searchParams?.get("tab");
   const companyIdParam = searchParams?.get("companyId");
 
-  // Navigation Tabs: import | list | campaigns | results
-  const [activeTab, setActiveTab] = useState<"import" | "list" | "campaigns" | "results">(initialTab);
+  // Navigation Tabs: import | list | campaigns | results | resources
+  const [activeTab, setActiveTab] = useState<"import" | "list" | "campaigns" | "results" | "resources">(initialTab);
   const [hasVisitedCampaigns, setHasVisitedCampaigns] = useState(
     initialTab === "campaigns" || (typeof window !== "undefined" && window.location.search.includes("tab=campaigns"))
   );
@@ -133,6 +134,8 @@ export default function BrandMarketingView({
       setHasVisitedCampaigns(true);
     } else if (tabParam === "results") {
       setActiveTab("results");
+    } else if (tabParam === "resources") {
+      setActiveTab("resources");
     } else if (tabParam === "import") {
       setActiveTab("import");
     } else if (!tabParam) {
@@ -1449,6 +1452,23 @@ export default function BrandMarketingView({
             <span>Email Results</span>
             <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 font-medium">
               V1
+            </span>
+          </Link>
+
+          {/* KSN-BM-EMAIL-004: Marketing Resources Tab */}
+          <Link
+            href="/admin/brand-marketing?tab=resources"
+            onClick={() => setActiveTab("resources")}
+            data-testid="brand-marketing-tab-resources"
+            className={`px-4 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-2 cursor-pointer ${
+              activeTab === "resources"
+                ? "border-zinc-950 text-zinc-950 dark:border-white dark:text-white"
+                : "border-transparent text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300"
+            }`}
+          >
+            <span>Marketing Resources</span>
+            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-medium">
+              PDF
             </span>
           </Link>
         </div>
@@ -3779,6 +3799,11 @@ export default function BrandMarketingView({
           }}
         />
       )}
+
+      {/* ------------------------------------------------------------------ */}
+      {/* TAB 5: MARKETING RESOURCES (KSN-BM-EMAIL-004)                       */}
+      {/* ------------------------------------------------------------------ */}
+      {activeTab === "resources" && <MarketingResourcesView />}
 
       {/* Bulk Delete Confirmation Modal (ADM-BSRC-013) */}
       {showBulkDeleteModal && (

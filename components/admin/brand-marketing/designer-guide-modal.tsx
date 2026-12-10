@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { CampaignBrief } from "@/lib/brand-marketing/master-prompt-types";
+import type { PublishedMarketingResourceOption } from "@/lib/brand-marketing/marketing-resources-types";
 import {
   DEFAULT_CAMPAIGN_BRIEF,
   CAMPAIGN_BRIEF_PRESETS,
@@ -30,6 +31,30 @@ export function DesignerGuideModal({ isOpen, onClose }: DesignerGuideModalProps)
   const [customPromptText, setCustomPromptText] = useState("");
 
   const [copiedPromptQuick, setCopiedPromptQuick] = useState(false);
+  const [publishedResources, setPublishedResources] = useState<PublishedMarketingResourceOption[]>([]);
+  const [loadingResources, setLoadingResources] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    setLoadingResources(true);
+    fetch("/api/admin/brand-marketing/resources?mode=published-options", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : { options: [] }))
+      .then((data) => {
+        if (active) {
+          setPublishedResources(Array.isArray(data?.options) ? data.options : []);
+        }
+      })
+      .catch(() => {
+        if (active) setPublishedResources([]);
+      })
+      .finally(() => {
+        if (active) setLoadingResources(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
 
   const generatedPrompt = useMemo(() => {
     return generateUniversalMasterPrompt(brief);
@@ -194,6 +219,8 @@ export function DesignerGuideModal({ isOpen, onClose }: DesignerGuideModalProps)
               onResetToDefault={handleResetToDefault}
               activePresetId={activePresetId}
               validation={validation}
+              publishedResources={publishedResources}
+              loadingResources={loadingResources}
             />
           )}
 

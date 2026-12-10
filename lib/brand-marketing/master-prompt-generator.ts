@@ -33,8 +33,10 @@ export const DEFAULT_CAMPAIGN_BRIEF: CampaignBrief = {
   preferredLanguage: "ko",
   designFormat: "responsive-html",
   brandColors: "#0F172A (Navy/Charcoal), #F43F5E (Accent Rose), #F8FAFC (Light Gray BG)",
-  secondaryCtaText: "파트너십 소개서 다운로드 (Download Deck)",
-  secondaryCtaUrl: "https://www.kselectnetwork.com/deck",
+  secondaryCtaEnabled: false,
+  secondaryCtaType: "marketing-resource",
+  secondaryCtaText: "",
+  secondaryCtaUrl: "",
   additionalInstructions: "수신자가 모바일 메일 앱(Gmail, iOS Mail)에서 볼 때 가독성이 최적화되도록 텍스트 폰트 크기를 충분히 확보하고, 수신 거부 푸터는 K SELECT 플랫폼에서 자동 삽입되므로 이중 삽입하지 마십시오.",
 };
 
@@ -55,8 +57,10 @@ export const CAMPAIGN_BRIEF_PRESETS: ExamplePreset[] = [
       preferredLanguage: "ko",
       designFormat: "responsive-html",
       brandColors: "#0A192F (Navy), #00B4D8 (Tech Blue), #FFFFFF",
-      secondaryCtaText: "유통 프로그램 가이드 보기",
-      secondaryCtaUrl: "https://www.kselectnetwork.com/guide",
+      secondaryCtaEnabled: false,
+      secondaryCtaType: "marketing-resource",
+      secondaryCtaText: "",
+      secondaryCtaUrl: "",
       additionalInstructions: "미국 현지 매장 사진이나 실적을 상징하는 비주얼 플레이스홀더를 헤더 바로 아래에 배치해 주세요.",
     },
   },
@@ -76,8 +80,10 @@ export const CAMPAIGN_BRIEF_PRESETS: ExamplePreset[] = [
       preferredLanguage: "ko",
       designFormat: "responsive-html",
       brandColors: "#111827 (Dark Gray), #FF9900 (Amazon Orange), #10B981 (Success Green)",
-      secondaryCtaText: "사례 연구 자료 신청",
-      secondaryCtaUrl: "https://www.kselectnetwork.com/casestudy",
+      secondaryCtaEnabled: false,
+      secondaryCtaType: "marketing-resource",
+      secondaryCtaText: "",
+      secondaryCtaUrl: "",
       additionalInstructions: "주요 숫자가 눈에 띄도록 강조 카운터 블록을 구성해 주세요.",
     },
   },
@@ -97,8 +103,10 @@ export const CAMPAIGN_BRIEF_PRESETS: ExamplePreset[] = [
       preferredLanguage: "bilingual",
       designFormat: "responsive-html",
       brandColors: "#1A1A1A (Black), #D4AF37 (Metallic Gold), #F9F9F9",
-      secondaryCtaText: "View Brand Deck",
-      secondaryCtaUrl: "https://www.kselectnetwork.com/deck-en",
+      secondaryCtaEnabled: false,
+      secondaryCtaType: "marketing-resource",
+      secondaryCtaText: "",
+      secondaryCtaUrl: "",
       additionalInstructions: "국문 및 영문 수신자 모두 자연스럽게 읽을 수 있도록 핵심 요약은 2개 언어 병기를 고려해 주세요.",
     },
   },
@@ -205,6 +213,20 @@ export function validateCampaignBrief(brief: Partial<CampaignBrief>): BriefValid
     }
   }
 
+  if (brief.secondaryCtaEnabled) {
+    if (!brief.secondaryCtaText || brief.secondaryCtaText.trim().length === 0) {
+      errors.secondaryCtaText = "보조 CTA 사용 시 버튼 문구(Secondary CTA Label)를 입력해 주세요.";
+    }
+    if (brief.secondaryCtaType === "marketing-resource") {
+      if (!brief.secondaryCtaResourceId || !brief.secondaryCtaUrl || !brief.secondaryCtaUrl.trim()) {
+        errors.secondaryCtaUrl =
+          "연결할 게시 완료 Marketing Resource를 선택해 주세요. (등록된 공개 자료가 없는 경우 Custom URL을 사용하거나 보조 CTA를 꺼 주세요.)";
+      }
+    } else if (!brief.secondaryCtaUrl || brief.secondaryCtaUrl.trim().length === 0) {
+      errors.secondaryCtaUrl = "보조 CTA 사용 시 이동할 HTTPS URL을 입력해 주세요.";
+    }
+  }
+
   if (brief.secondaryCtaUrl && brief.secondaryCtaUrl.trim().length > 0) {
     try {
       const u = new URL(brief.secondaryCtaUrl.trim());
@@ -248,6 +270,28 @@ export function generateUniversalMasterPrompt(brief: CampaignBrief): string {
       ? "Default Responsive HTML email with inline CSS and table layout"
       : "Image-led email design with sliced graphical sections wrapped in email-safe HTML table structure";
 
+  const hasValidSecondaryUrl = Boolean(
+    brief.secondaryCtaUrl &&
+      brief.secondaryCtaUrl.trim().length > 0 &&
+      /^https?:\/\//i.test(brief.secondaryCtaUrl.trim())
+  );
+  const isSecondaryCtaActive =
+    brief.secondaryCtaEnabled === false
+      ? false
+      : Boolean(brief.secondaryCtaText?.trim()) && hasValidSecondaryUrl;
+
+  const secondaryCtaPromptLine = isSecondaryCtaActive
+    ? `- Secondary Call to Action (CTA):\n  Button Label: "${brief.secondaryCtaText!.trim()}"\n  Target URL: ${brief.secondaryCtaUrl!.trim()}${
+        brief.secondaryCtaType === "marketing-resource" && brief.secondaryCtaResourceName
+          ? `\n  Linked Published Marketing Resource: ${brief.secondaryCtaResourceName}`
+          : ""
+      }`
+    : `- Secondary Call to Action (CTA): Disabled (Do NOT include a secondary CTA button or placeholder PDF download link.)`;
+
+  const linksJsonLines = isSecondaryCtaActive
+    ? `  "primary_cta": "${brief.primaryCtaUrl || "https://www.kselectnetwork.com/apply"}",\n  "secondary_cta": "${brief.secondaryCtaUrl!.trim()}"`
+    : `  "primary_cta": "${brief.primaryCtaUrl || "https://www.kselectnetwork.com/apply"}"`;
+
   return `=== K SELECT NETWORK EMAIL DESIGN & DEVELOPMENT MASTER PROMPT ===
 # ROLE & MISSION
 You are an Elite B2B Email Designer and Senior Email Developer specializing in bulletproof, high-deliverability marketing emails for K SELECT NETWORK (operated by Letusto Inc.).
@@ -274,7 +318,7 @@ This email must strictly render flawlessly across all major email clients (Gmail
 - Primary Call to Action (CTA):
   Button Label: "${brief.primaryCtaText}"
   Target URL: ${brief.primaryCtaUrl || "https://www.kselectnetwork.com/apply"}
-${brief.secondaryCtaText ? `- Secondary Call to Action (CTA):\n  Button Label: "${brief.secondaryCtaText}"\n  Target URL: ${brief.secondaryCtaUrl || "https://www.kselectnetwork.com"}` : ""}
+${secondaryCtaPromptLine}
 ${brief.brandColors ? `- Brand Colors & Palette:\n  ${brief.brandColors}` : ""}
 ${brief.brandLogoDescription ? `- Brand Logo / Visual Assets:\n  ${brief.brandLogoDescription}` : ""}
 ${brief.supportingDocuments ? `- Supporting Documents / Context:\n  ${brief.supportingDocuments}` : ""}
@@ -384,7 +428,7 @@ Provide the FULL, COMPLETE content of each file inside separate labeled markdown
 
 \`\`\`json:links.json
 {
-  "primary_cta": "${brief.primaryCtaUrl || "https://www.kselectnetwork.com/apply"}"
+${linksJsonLines}
 }
 \`\`\`
 

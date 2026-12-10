@@ -4,7 +4,12 @@ import React, { useState } from "react";
 import {
   CampaignBrief,
   BriefValidationResult,
+  SecondaryCtaLinkType,
 } from "@/lib/brand-marketing/master-prompt-types";
+import {
+  MARKETING_RESOURCE_CATEGORY_LABELS,
+  type PublishedMarketingResourceOption,
+} from "@/lib/brand-marketing/marketing-resources-types";
 import {
   CAMPAIGN_BRIEF_PRESETS,
 } from "@/lib/brand-marketing/master-prompt-generator";
@@ -16,6 +21,8 @@ interface CampaignBriefSectionProps {
   onResetToDefault: () => void;
   activePresetId?: string;
   validation: BriefValidationResult;
+  publishedResources?: PublishedMarketingResourceOption[];
+  loadingResources?: boolean;
 }
 
 export function CampaignBriefSection({
@@ -25,6 +32,8 @@ export function CampaignBriefSection({
   onResetToDefault,
   activePresetId,
   validation,
+  publishedResources = [],
+  loadingResources = false,
 }: CampaignBriefSectionProps) {
   const [showOptionalFields, setShowOptionalFields] = useState(false);
 
@@ -373,32 +382,232 @@ export function CampaignBriefSection({
                 />
               </div>
 
-              {/* Secondary CTA */}
-              <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 bg-zinc-50 dark:bg-zinc-850 p-3 rounded-lg border border-zinc-200 dark:border-zinc-750">
-                <div>
-                  <span className="text-[11px] font-bold text-zinc-800 dark:text-zinc-200 block mb-1">
-                    보조 CTA 버튼 라벨 (Secondary CTA Label)
-                  </span>
-                  <input
-                    type="text"
-                    value={brief.secondaryCtaText || ""}
-                    onChange={(e) => updateField("secondaryCtaText", e.target.value)}
-                    placeholder="예: 파트너십 소개서 다운로드 (Download Deck)"
-                    className="w-full p-2 text-xs rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-                  />
+              {/* Secondary CTA (KSN-BM-EMAIL-004: ON/OFF + Marketing Resource / Custom URL) */}
+              <div className="sm:col-span-2 bg-zinc-50 dark:bg-zinc-950/60 p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
+                      보조 CTA 버튼 (Secondary CTA)
+                    </span>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      소개서 PDF 다운로드 또는 추가 링크가 필요한 경우에만 ON으로 활성화하세요.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(brief.secondaryCtaEnabled)}
+                    data-testid="secondary-cta-toggle"
+                    onClick={() => {
+                      const nextEnabled = !brief.secondaryCtaEnabled;
+                      onChange({
+                        ...brief,
+                        secondaryCtaEnabled: nextEnabled,
+                        secondaryCtaType: brief.secondaryCtaType || "marketing-resource",
+                        ...(nextEnabled
+                          ? {}
+                          : {
+                              secondaryCtaText: "",
+                              secondaryCtaUrl: "",
+                              secondaryCtaResourceId: undefined,
+                              secondaryCtaResourceSlug: undefined,
+                              secondaryCtaResourceName: undefined,
+                            }),
+                      });
+                    }}
+                    className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                      brief.secondaryCtaEnabled
+                        ? "border-emerald-500 bg-emerald-600 text-white"
+                        : "border-zinc-300 bg-white text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400"
+                    }`}
+                  >
+                    <span>{brief.secondaryCtaEnabled ? "ON (사용)" : "OFF (미사용)"}</span>
+                  </button>
                 </div>
-                <div>
-                  <span className="text-[11px] font-bold text-zinc-800 dark:text-zinc-200 block mb-1">
-                    보조 CTA URL (Secondary CTA URL)
-                  </span>
-                  <input
-                    type="url"
-                    value={brief.secondaryCtaUrl || ""}
-                    onChange={(e) => updateField("secondaryCtaUrl", e.target.value)}
-                    placeholder="https://www.kselectnetwork.com/deck"
-                    className="w-full p-2 text-xs rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-                  />
-                </div>
+
+                {!brief.secondaryCtaEnabled ? (
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-2">
+                    보조 CTA가 OFF 상태입니다. Master AI Prompt에서 보조 버튼 디자인 및 다운로드 링크 생성 지시가 자동으로 제외됩니다.
+                  </p>
+                ) : (
+                  <div className="space-y-3 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+                    {/* Link Type Selector */}
+                    <div className="flex flex-wrap gap-2">
+                      {(
+                        [
+                          { id: "marketing-resource", label: "📄 Marketing Resource (게시된 PDF 선택)" },
+                          { id: "custom-url", label: "🔗 Custom URL (직접 입력)" },
+                        ] as { id: SecondaryCtaLinkType; label: string }[]
+                      ).map((opt) => {
+                        const active = (brief.secondaryCtaType || "marketing-resource") === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              onChange({
+                                ...brief,
+                                secondaryCtaType: opt.id,
+                                ...(opt.id === "custom-url"
+                                  ? {
+                                      secondaryCtaResourceId: undefined,
+                                      secondaryCtaResourceSlug: undefined,
+                                      secondaryCtaResourceName: undefined,
+                                    }
+                                  : {
+                                      secondaryCtaUrl: "",
+                                    }),
+                              })
+                            }
+                            className={`rounded-lg border px-3 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                              active
+                                ? "border-indigo-500 bg-indigo-50 text-indigo-800 dark:border-indigo-500 dark:bg-indigo-950/50 dark:text-indigo-200"
+                                : "border-zinc-300 bg-white text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {(brief.secondaryCtaType || "marketing-resource") === "marketing-resource" ? (
+                      <div className="space-y-2.5">
+                        <div>
+                          <label className="text-[11px] font-bold text-zinc-800 dark:text-zinc-200 block mb-1">
+                            게시된 Marketing Resource 선택 *
+                          </label>
+                          {loadingResources ? (
+                            <div className="text-[11px] text-zinc-500 py-1.5">
+                              게시된 마케팅 자료 목록을 불러오는 중...
+                            </div>
+                          ) : publishedResources.length === 0 ? (
+                            <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-300">
+                              현재 공개 게시(Published)된 마케팅 PDF 자료가 없습니다. 먼저{" "}
+                              <strong>Brand Marketing &gt; Marketing Resources</strong> 탭에서 PDF를 등록하고 게시하거나, &quot;Custom URL&quot; 옵션을 선택해 주세요.
+                            </div>
+                          ) : (
+                            <select
+                              data-testid="secondary-cta-resource-select"
+                              value={brief.secondaryCtaResourceId || ""}
+                              onChange={(e) => {
+                                const selected = publishedResources.find(
+                                  (r) => r.id === e.target.value
+                                );
+                                if (!selected) {
+                                  onChange({
+                                    ...brief,
+                                    secondaryCtaResourceId: undefined,
+                                    secondaryCtaResourceSlug: undefined,
+                                    secondaryCtaResourceName: undefined,
+                                    secondaryCtaUrl: "",
+                                  });
+                                  return;
+                                }
+                                onChange({
+                                  ...brief,
+                                  secondaryCtaResourceId: selected.id,
+                                  secondaryCtaResourceSlug: selected.slug,
+                                  secondaryCtaResourceName: `${selected.name} (${selected.version_label})`,
+                                  secondaryCtaUrl: selected.public_url,
+                                  secondaryCtaText:
+                                    brief.secondaryCtaText?.trim() ||
+                                    `${selected.name} 다운로드 (PDF)`,
+                                });
+                              }}
+                              className="w-full p-2 text-xs rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                            >
+                              <option value="">-- 게시된 마케팅 PDF 자료 선택 --</option>
+                              {publishedResources.map((res) => (
+                                <option key={res.id} value={res.id}>
+                                  [{MARKETING_RESOURCE_CATEGORY_LABELS[res.category]?.en || res.category}]{" "}
+                                  {res.name} ({res.version_label} · {res.language})
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <span className="text-[11px] font-bold text-zinc-800 dark:text-zinc-200 block mb-1">
+                              보조 CTA 버튼 문구 *
+                            </span>
+                            <input
+                              type="text"
+                              data-testid="secondary-cta-label-input"
+                              value={brief.secondaryCtaText || ""}
+                              onChange={(e) => updateField("secondaryCtaText", e.target.value)}
+                              placeholder="예: 파트너십 소개서 다운로드 (PDF)"
+                              className="w-full p-2 text-xs rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                            />
+                            {validation.errors.secondaryCtaText && (
+                              <p className="text-[11px] text-rose-500 mt-1">
+                                {validation.errors.secondaryCtaText}
+                              </p>
+                            )}
+                          </div>
+                          <div>
+                            <span className="text-[11px] font-bold text-zinc-800 dark:text-zinc-200 block mb-1">
+                              자동 적용 공개 다운로드 URL
+                            </span>
+                            <input
+                              type="url"
+                              readOnly
+                              value={brief.secondaryCtaUrl || ""}
+                              placeholder="게시된 자료 선택 시 자동 입력됩니다"
+                              className="w-full p-2 text-xs font-mono rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-950 text-sky-700 dark:text-sky-400"
+                            />
+                            {validation.errors.secondaryCtaUrl && (
+                              <p className="text-[11px] text-rose-500 mt-1">
+                                {validation.errors.secondaryCtaUrl}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <span className="text-[11px] font-bold text-zinc-800 dark:text-zinc-200 block mb-1">
+                            보조 CTA 버튼 문구 *
+                          </span>
+                          <input
+                            type="text"
+                            data-testid="secondary-cta-label-input"
+                            value={brief.secondaryCtaText || ""}
+                            onChange={(e) => updateField("secondaryCtaText", e.target.value)}
+                            placeholder="예: 회사 소개 페이지 보기"
+                            className="w-full p-2 text-xs rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                          />
+                          {validation.errors.secondaryCtaText && (
+                            <p className="text-[11px] text-rose-500 mt-1">
+                              {validation.errors.secondaryCtaText}
+                            </p>
+                          )}
+                        </div>
+                        <div>
+                          <span className="text-[11px] font-bold text-zinc-800 dark:text-zinc-200 block mb-1">
+                            직접 입력 HTTPS URL *
+                          </span>
+                          <input
+                            type="url"
+                            data-testid="secondary-cta-url-input"
+                            value={brief.secondaryCtaUrl || ""}
+                            onChange={(e) => updateField("secondaryCtaUrl", e.target.value)}
+                            placeholder="https://www.kselectnetwork.com/..."
+                            className="w-full p-2 text-xs rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                          />
+                          {validation.errors.secondaryCtaUrl && (
+                            <p className="text-[11px] text-rose-500 mt-1">
+                              {validation.errors.secondaryCtaUrl}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Additional Instructions */}

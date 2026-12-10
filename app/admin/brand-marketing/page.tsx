@@ -41,6 +41,8 @@ export default async function BrandMarketingPage({ searchParams }: BrandMarketin
       ? "campaigns"
       : params.tab === "results"
       ? "results"
+      : params.tab === "resources"
+      ? "resources"
       : "import";
 
   const initialView =
