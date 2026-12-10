@@ -2,6 +2,7 @@ import "server-only";
 import { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { fetchAllRows, chunk as chunkArray } from "@/lib/supabase/fetch-all";
 import {
   MarketingCampaign,
   MarketingTemplatePackage,
@@ -563,15 +564,8 @@ export async function evaluateCampaignRecipientCandidates(
   // RFC-compliant email regex
   const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
-  // 1. Fetch Sourcing Candidates
-  let companyList: any[] = [];
-  if (criteria?.companyIds && criteria.companyIds.length === 0) {
-    // Explicitly zero companies selected
-    companyList = [];
-  } else {
-    let query = supabase
-      .from("sourcing_companies")
-      .select(`
+  // 1. Fetch Sourcing Candidates (chunked by 100 companyIds to avoid PostgREST URI Too Long on 479+ UUIDs)
+  const companySelectClause = `
         id,
         company_name_kr,
         company_name_en,
@@ -600,18 +594,87 @@ export async function evaluateCampaignRecipientCandidates(
           source_url,
           raw_payload
         )
-      `);
+      `;
 
-    if (criteria?.grades && criteria.grades.length > 0) {
-      query = query.in("grade", criteria.grades);
+  let companyList: any[] = [];
+  if (criteria?.companyIds && criteria.companyIds.length === 0) {
+    // Explicitly zero companies selected
+    companyList = [];
+  } else if (criteria?.companyIds && criteria.companyIds.length > 0) {
+    const idChunks = chunkArray(Array.from(new Set(criteria.companyIds)), 100);
+    for (const idChunk of idChunks) {
+      let query: any = supabase.from("sourcing_companies").select(companySelectClause);
+      if (criteria?.grades && criteria.grades.length > 0) {
+        query = query.in("grade", criteria.grades);
+      }
+      query = query.in("id", idChunk);
+      const { data: companies, error: compErr } = await query;
+      if (compErr) {
+        throw new Error(`Failed to fetch candidate companies: ${compErr.message}`);
+      }
+      if (Array.isArray(companies)) {
+        companyList.push(...companies);
+      }
     }
-    if (criteria?.companyIds && criteria.companyIds.length > 0) {
-      query = query.in("id", criteria.companyIds);
+  } else {
+    const baseQuery: any = supabase.from("sourcing_companies").select(companySelectClause);
+    if (typeof baseQuery?.order === "function" && typeof baseQuery?.range === "function") {
+      const { data: companies, error: compErr } = await fetchAllRows<any>((from, to) => {
+        let q: any = supabase.from("sourcing_companies").select(companySelectClause);
+        if (criteria?.grades && criteria.grades.length > 0) {
+          q = q.in("grade", criteria.grades);
+        }
+        return q.order("id", { ascending: true }).range(from, to);
+      });
+      if (compErr) {
+        throw new Error(`Failed to fetch candidate companies: ${compErr.message}`);
+      }
+      companyList = companies;
+    } else {
+      let query: any = baseQuery;
+      if (criteria?.grades && criteria.grades.length > 0) {
+        query = query.in("grade", criteria.grades);
+      }
+      const { data: companies, error: compErr } = await query;
+      if (compErr) {
+        throw new Error(`Failed to fetch candidate companies: ${compErr.message}`);
+      }
+      companyList = Array.isArray(companies) ? companies : [];
     }
-
-    const { data: companies, error: compErr } = await query;
-    companyList = (!compErr && Array.isArray(companies)) ? companies : [];
   }
+
+  // Pre-collect all valid candidate + manual emails and resolve suppressions in ONE batched call
+  // (eliminates 754+ sequential N+1 DB round trips that previously caused Vercel timeouts)
+  const selectedContactIdSet =
+    criteria?.contactIds && criteria.contactIds.length > 0 ? new Set(criteria.contactIds) : null;
+
+  const emailsForBatchSuppression: string[] = [];
+  for (const comp of companyList) {
+    if (criteria?.companyTypes && criteria.companyTypes.length > 0) {
+      const types = comp.business_types || [];
+      if (!criteria.companyTypes.some((t) => types.includes(t))) continue;
+    }
+    for (const c of comp.sourcing_contacts || []) {
+      if (selectedContactIdSet && !selectedContactIdSet.has(c.id)) continue;
+      const rawEmail = (c.email || "").trim();
+      if (rawEmail && emailRegex.test(rawEmail) && !rawEmail.startsWith("http://") && !rawEmail.startsWith("https://")) {
+        emailsForBatchSuppression.push(rawEmail.toLowerCase());
+      }
+    }
+  }
+  if (criteria?.manualEmails && Array.isArray(criteria.manualEmails)) {
+    for (const raw of criteria.manualEmails) {
+      const trimmed = (raw || "").trim();
+      if (trimmed && emailRegex.test(trimmed) && !trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+        emailsForBatchSuppression.push(trimmed.toLowerCase());
+      }
+    }
+  }
+
+  const batchSuppressionMap =
+    emailsForBatchSuppression.length > 0
+      ? await checkEmailsSuppressionBatch(emailsForBatchSuppression, customClient || supabase)
+      : new Map();
 
   for (const comp of companyList) {
     if (criteria?.companyTypes && criteria.companyTypes.length > 0) {
@@ -632,7 +695,7 @@ export async function evaluateCampaignRecipientCandidates(
     const sortedContacts = [...contacts].sort((a: any, b: any) => (b.is_primary ? 1 : 0) - (a.is_primary ? 1 : 0));
 
     for (const c of sortedContacts) {
-      if (criteria?.contactIds && criteria.contactIds.length > 0 && !criteria.contactIds.includes(c.id)) {
+      if (selectedContactIdSet && !selectedContactIdSet.has(c.id)) {
         continue;
       }
       const rawEmail = (c.email || "").trim();
@@ -679,8 +742,8 @@ export async function evaluateCampaignRecipientCandidates(
       }
       seenEmails.add(email);
 
-      // Check Suppression List (Universal Enforcement)
-      const suppressionCheck = await checkEmailSuppression(email, customClient || supabase);
+      // Check Suppression List (Universal Enforcement — resolved via batched lookup)
+      const suppressionCheck = batchSuppressionMap.get(email) || { isSuppressed: false };
       if (suppressionCheck.isSuppressed) {
         suppressedCount++;
         const reasonLabel = formatSuppressionReasonKorean(suppressionCheck.reason);
@@ -816,7 +879,7 @@ export async function evaluateCampaignRecipientCandidates(
       }
       seenEmails.add(email);
 
-      const suppressionCheck = await checkEmailSuppression(email, customClient || supabase);
+      const suppressionCheck = batchSuppressionMap.get(email) || { isSuppressed: false };
       if (suppressionCheck.isSuppressed) {
         suppressedCount++;
         const reasonLabel = formatSuppressionReasonKorean(suppressionCheck.reason);
@@ -896,14 +959,30 @@ export async function syncCampaignRecipients(
   memoryRecipients.set(campaignId, recipientItems);
 
   try {
-    // 1. Fetch existing recipient rows for this campaign
-    const { data: existingRows } = await supabase
+    // 1. Fetch existing recipient rows for this campaign (paginated past 1,000-row PostgREST cap)
+    let existingRows: any[] = [];
+    const existingQuery: any = supabase
       .from("marketing_campaign_recipients")
       .select("id, recipient_email")
       .eq("campaign_id", campaignId);
+    if (typeof existingQuery?.order === "function" && typeof existingQuery?.range === "function") {
+      const { data: allExisting, error: exErr } = await fetchAllRows<any>((from, to) =>
+        supabase
+          .from("marketing_campaign_recipients")
+          .select("id, recipient_email")
+          .eq("campaign_id", campaignId)
+          .order("id", { ascending: true })
+          .range(from, to)
+      );
+      if (exErr) throw new Error(`Failed to fetch existing recipients: ${exErr.message}`);
+      existingRows = allExisting;
+    } else {
+      const { data } = await existingQuery;
+      existingRows = data || [];
+    }
 
     const existingMap = new Map<string, string>();
-    (existingRows || []).forEach((r: any) => {
+    existingRows.forEach((r: any) => {
       if (r.recipient_email) existingMap.set(r.recipient_email.toLowerCase(), r.id);
     });
 
@@ -912,15 +991,20 @@ export async function syncCampaignRecipients(
     // because uq_campaign_recipient_lower_email enforces 1 row per email per campaign.
     const persistableItems = recipientItems.filter((r) => r.sendEligibility !== "EXCLUDED_DUPLICATE");
     const currentEmails = new Set(persistableItems.map((r) => r.recipientEmail.toLowerCase()));
-    const toDeleteIds = (existingRows || [])
+    const toDeleteIds = existingRows
       .filter((r: any) => !currentEmails.has(r.recipient_email?.toLowerCase()))
       .map((r: any) => r.id);
 
     if (toDeleteIds.length > 0) {
-      await supabase
-        .from("marketing_campaign_recipients")
-        .delete()
-        .in("id", toDeleteIds);
+      for (const deleteChunk of chunkArray(toDeleteIds, 200)) {
+        const { error: delErr } = await supabase
+          .from("marketing_campaign_recipients")
+          .delete()
+          .in("id", deleteChunk);
+        if (delErr) {
+          throw new Error(`Failed to remove unselected recipients: ${delErr.message}`);
+        }
+      }
     }
 
     // 3. Fallback company ID for manual recipients when company_id has NOT NULL constraint
@@ -968,12 +1052,16 @@ export async function syncCampaignRecipients(
     });
 
     if (dbRows.length > 0) {
-      const { error: upsertErr } = await supabase
-        .from("marketing_campaign_recipients")
-        .upsert(dbRows, { onConflict: "campaign_id,recipient_email" });
+      // Upsert in safe bounded chunks of 200 (supports 754+ / 1,000+ recipients reliably)
+      for (const upsertChunk of chunkArray(dbRows, 200)) {
+        const { error: upsertErr } = await supabase
+          .from("marketing_campaign_recipients")
+          .upsert(upsertChunk, { onConflict: "campaign_id,recipient_email" });
 
-      if (upsertErr) {
-        console.warn("[campaigns:syncRecipients] DB upsert failed:", upsertErr.message);
+        if (upsertErr) {
+          console.error("[campaigns:syncRecipients] DB upsert failed:", upsertErr.message);
+          throw new Error(`수신자 목록 DB 저장 실패: ${upsertErr.message}`);
+        }
       }
     }
 
@@ -1002,7 +1090,8 @@ export async function syncCampaignRecipients(
       .eq("id", campaignId);
   } catch (err: any) {
     if (!err?.message?.includes("is not a function")) {
-      console.warn("[campaigns:syncRecipients] DB sync exception:", err?.message || err);
+      console.error("[campaigns:syncRecipients] DB sync exception:", err?.message || err);
+      throw err;
     }
   }
 
@@ -1064,8 +1153,18 @@ export async function getMarketingCampaignById(
         updatedAt: cData.updated_at,
       };
 
+      const recipQuery: any = supabase.from("marketing_campaign_recipients").select("*").eq("campaign_id", id);
       const [rRes, lRes] = await Promise.all([
-        supabase.from("marketing_campaign_recipients").select("*").eq("campaign_id", id),
+        typeof recipQuery?.order === "function" && typeof recipQuery?.range === "function"
+          ? fetchAllRows<any>((from, to) =>
+              supabase
+                .from("marketing_campaign_recipients")
+                .select("*")
+                .eq("campaign_id", id)
+                .order("id", { ascending: true })
+                .range(from, to)
+            )
+          : recipQuery,
         supabase.from("marketing_campaign_logs").select("*").eq("campaign_id", id).order("created_at", { ascending: false }),
       ]);
 
@@ -1310,19 +1409,15 @@ export async function saveMarketingCampaign(
   // Synchronize recipients to marketing_campaign_recipients table
   // (Only for unapproved campaigns; approved campaigns have their snapshots frozen)
   if (record.approvalStatus !== "APPROVED" && record.filterCriteria) {
-    try {
-      const synced = await syncCampaignRecipients(record.id, record.filterCriteria, customClient);
-      const sendable = synced.filter((r) => r.sendEligibility === "ELIGIBLE");
-      const excluded = synced.filter((r) => r.sendEligibility !== "ELIGIBLE");
-      record.stats = {
-        ...record.stats,
-        totalRecipients: synced.filter((r) => r.sendEligibility !== "EXCLUDED_DUPLICATE").length,
-        sendableCount: sendable.length,
-        excludedCount: excluded.length,
-      };
-    } catch (syncErr: any) {
-      console.warn("[campaigns:save] syncCampaignRecipients failed:", syncErr.message);
-    }
+    const synced = await syncCampaignRecipients(record.id, record.filterCriteria, customClient);
+    const sendable = synced.filter((r) => r.sendEligibility === "ELIGIBLE");
+    const excluded = synced.filter((r) => r.sendEligibility !== "ELIGIBLE");
+    record.stats = {
+      ...record.stats,
+      totalRecipients: synced.filter((r) => r.sendEligibility !== "EXCLUDED_DUPLICATE").length,
+      sendableCount: sendable.length,
+      excludedCount: excluded.length,
+    };
   }
 
   memoryCampaigns.set(record.id, record);
@@ -1510,7 +1605,11 @@ export async function sendTestCampaignEmail(
   templateSubject: string,
   templateHtml: string,
   templatePlainText?: string,
-  customClient?: any
+  customClient?: any,
+  options?: {
+    customMessage?: string | null;
+    customMessageOverride?: string | null;
+  }
 ): Promise<{ success: boolean; messageId?: string; error?: string }> {
   const normalizedEmail = (targetEmail || "").toLowerCase().trim();
 
@@ -1545,24 +1644,48 @@ export async function sendTestCampaignEmail(
     return { success: false, error: err };
   }
 
-  // 3. Sample Personalization for test rendering
+  // 3. Load campaign & resolve custom_message consistently with Sample Review and Live Send
+  // Priority: explicit recipient customMessageOverride -> matched campaign recipient override -> explicit/saved campaign Global Custom Message -> ""
+  const existingCamp = await getMarketingCampaignById(campaignId, customClient);
+  const camp = existingCamp.campaign;
+  const matchedRecipient = (existingCamp.recipients || []).find(
+    (r) => (r.recipientEmail || "").toLowerCase().trim() === normalizedEmail
+  );
+
+  const explicitOverride =
+    options?.customMessageOverride !== undefined && options.customMessageOverride !== null && options.customMessageOverride.trim() !== ""
+      ? options.customMessageOverride
+      : matchedRecipient?.customMessageOverride && matchedRecipient.customMessageOverride.trim() !== ""
+      ? matchedRecipient.customMessageOverride
+      : null;
+
+  const globalCustomMessage =
+    options?.customMessage !== undefined ? options.customMessage : camp?.customMessage;
+
+  const resolvedCustomMessage =
+    explicitOverride !== null
+      ? explicitOverride
+      : globalCustomMessage !== undefined && globalCustomMessage !== null
+      ? globalCustomMessage
+      : "";
+
   const personalized = personalizeEmail(
     templateSubject,
     templateHtml,
     templatePlainText,
     {
-      companyName: "(주)K SELECT 테스트사",
-      contactName: "테스트 담당자",
-      brandName: "K-Select Test Brand",
-      customMessage: "이것은 관리자 내부 검증용 테스트 발송입니다.",
+      companyName: matchedRecipient?.companyNameKr || "(주)K SELECT 테스트사",
+      contactName: matchedRecipient?.recipientName || "테스트 담당자",
+      brandName: matchedRecipient?.brandName || "K-Select Test Brand",
+      customMessage: resolvedCustomMessage,
+      language: camp?.language || "ko",
+      landingUrl: camp?.landingPageUrl || "https://www.kselectnetwork.com",
     }
   );
 
   // 4. Assemble with central marketing footer & real working test unsubscribe link
   const footerSettings = await getMarketingFooterSettings(customClient);
   const testUnsubUrl = buildUnsubscribeUrl(normalizedEmail, campaignId);
-  const existingCamp = await getMarketingCampaignById(campaignId);
-  const camp = existingCamp.campaign;
 
   const assembledHtml = assembleEmailWithMarketingFooter(personalized.html, {
     footerSettings,

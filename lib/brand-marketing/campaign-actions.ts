@@ -410,7 +410,8 @@ export async function sendTestCampaignEmailsAction(
   rawRecipients: string,
   templateSubject: string,
   templateHtml: string,
-  templatePlainText?: string
+  templatePlainText?: string,
+  options?: { customMessage?: string | null; customMessageOverride?: string | null }
 ): Promise<SendTestCampaignEmailsResult> {
   try {
     await requireCampaignAdmin();
@@ -564,7 +565,9 @@ export async function sendTestCampaignEmailsAction(
           recipient,
           templateSubject,
           templateHtml,
-          templatePlainText
+          templatePlainText,
+          undefined,
+          options
         );
 
         if (sendRes.success) {
@@ -625,14 +628,16 @@ export async function sendTestCampaignEmailAction(
   targetEmail: string,
   templateSubject: string,
   templateHtml: string,
-  templatePlainText?: string
+  templatePlainText?: string,
+  options?: { customMessage?: string | null; customMessageOverride?: string | null }
 ): Promise<{ success: boolean; messageId?: string; error?: string }> {
   const batchRes = await sendTestCampaignEmailsAction(
     campaignId,
     targetEmail,
     templateSubject,
     templateHtml,
-    templatePlainText
+    templatePlainText,
+    options
   );
 
   if (batchRes.results.length > 0) {

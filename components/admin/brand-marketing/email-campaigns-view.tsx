@@ -597,10 +597,29 @@ export function EmailCampaignsView({
     return Boolean(initialFormSnapshotRef.current && currentSnapshot !== initialFormSnapshotRef.current);
   }, [viewMode, editingCampaign, selectedTemplateId, selectedCompanyIds, selectedContactIds, manualEmails]);
 
+  const [isSavingStep, setIsSavingStep] = useState(false);
+  const [stepSaveError, setStepSaveError] = useState<{ targetStep: number; message: string } | null>(null);
+
   const handleNavigateStep = async (targetStep: number) => {
-    if (editingCampaign && isDirty) {
-      await handleSaveCampaignDraft();
+    if (isSavingStep) return;
+    setStepSaveError(null);
+
+    if (editingCampaign && (isDirty || (currentStep === 3 && targetStep === 4))) {
+      setIsSavingStep(true);
+      try {
+        const res = await handleSaveCampaignDraft();
+        if (!res.success) {
+          setStepSaveError({
+            targetStep,
+            message: res.error || "캠페인 및 수신자 저장에 실패했습니다. 선택 내역은 유지됩니다. 다시 시도해 주세요.",
+          });
+          return;
+        }
+      } finally {
+        setIsSavingStep(false);
+      }
     }
+
     setCurrentStep(targetStep);
   };
 
@@ -1423,8 +1442,8 @@ export function EmailCampaignsView({
     setViewMode("editor");
   };
 
-  const handleSaveCampaignDraft = async () => {
-    if (!editingCampaign) return;
+  const handleSaveCampaignDraft = async (): Promise<{ success: boolean; error?: string }> => {
+    if (!editingCampaign) return { success: false, error: "편집 중인 캠페인이 없습니다." };
     try {
       const payload: Partial<MarketingCampaign> & { name: string } = {
         ...editingCampaign,
@@ -1460,11 +1479,16 @@ export function EmailCampaignsView({
         );
         showNotification("success", `Campaign "${res.campaign.name}" saved to database successfully.`);
         refreshCampaignsAndTemplates();
+        return { success: true };
       } else {
-        showNotification("error", res.error || "Failed to save campaign");
+        const msg = res.error || "Failed to save campaign";
+        showNotification("error", msg);
+        return { success: false, error: msg };
       }
     } catch (err: any) {
-      showNotification("error", err.message);
+      const msg = err?.message || "Failed to save campaign";
+      showNotification("error", msg);
+      return { success: false, error: msg };
     }
   };
 
@@ -1734,7 +1758,10 @@ export function EmailCampaignsView({
         testEmailAddress,
         currentEffectiveSubject || activeTemplate.subject,
         activeTemplate.htmlContent,
-        activeTemplate.plainText
+        activeTemplate.plainText,
+        {
+          customMessage: editingCampaign.customMessage ?? "",
+        }
       );
 
       setTestBatchResult(batchRes);
@@ -2081,7 +2108,7 @@ export function EmailCampaignsView({
             <button
               type="button"
               onClick={handleOpenUploadModal}
-              className="px-3.5 py-1.5 rounded-md text-xs font-bold bg-zinc-950 dark:bg-zinc-100 text-white dark:text-zinc-950 hover:bg-zinc-800 cursor-pointer shadow-xs"
+              className="px-3.5 py-1.5 rounded-md text-xs font-bold bg-zinc-950 dark:bg-zinc-100 text-white dark:text-zinc-950 hover:bg-zinc-800 active:bg-zinc-700 dark:hover:bg-zinc-200 dark:active:bg-zinc-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-xs"
             >
               + Upload HTML / ZIP Package
             </button>
@@ -2587,7 +2614,7 @@ export function EmailCampaignsView({
               <button
                 type="button"
                 onClick={() => handleNavigateStep(2)}
-                className="px-4 py-2 text-xs font-bold text-white bg-zinc-950 dark:bg-zinc-100 dark:text-zinc-950 rounded hover:bg-zinc-800 cursor-pointer"
+                className="px-4 py-2 text-xs font-bold text-white bg-zinc-950 dark:bg-zinc-100 dark:text-zinc-950 rounded hover:bg-zinc-800 active:bg-zinc-700 dark:hover:bg-zinc-200 dark:active:bg-zinc-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 Next: Select Template Package →
               </button>
@@ -2677,7 +2704,7 @@ export function EmailCampaignsView({
                     <button
                       type="button"
                       onClick={() => setShowFullPreviewModal(true)}
-                      className="px-2.5 py-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded bg-white dark:bg-zinc-800 hover:bg-zinc-50 flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                      className="px-2.5 py-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 dark:hover:text-zinc-100 flex items-center gap-1.5 cursor-pointer shadow-2xs"
                     >
                       <span>⛶</span> 전체 화면 미리보기
                     </button>
@@ -2731,14 +2758,14 @@ export function EmailCampaignsView({
                   <button
                     type="button"
                     onClick={() => setCurrentStep(1)}
-                    className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                    className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 cursor-pointer"
                   >
                     ← Back
                   </button>
                   <button
                     type="button"
                     onClick={() => handleNavigateStep(3)}
-                    className="px-4 py-2 text-xs font-bold text-white bg-zinc-950 dark:bg-zinc-100 dark:text-zinc-950 rounded hover:bg-zinc-800 cursor-pointer"
+                    className="px-4 py-2 text-xs font-bold text-white bg-zinc-950 dark:bg-zinc-100 dark:text-zinc-950 rounded hover:bg-zinc-800 active:bg-zinc-700 dark:hover:bg-zinc-200 dark:active:bg-zinc-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                   >
                     Next: Recipient Selection →
                   </button>
@@ -2903,7 +2930,7 @@ export function EmailCampaignsView({
                       setCandidateSearch(candidateSearchInput);
                       setCandidatePage(1);
                     }}
-                    className="flex-1 px-3 py-2 text-xs font-semibold rounded bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 hover:bg-zinc-800 cursor-pointer transition-colors"
+                    className="flex-1 px-3 py-2 text-xs font-semibold rounded bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 hover:bg-zinc-800 active:bg-zinc-700 dark:hover:bg-zinc-200 dark:active:bg-zinc-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
                   >
                     검색
                   </button>
@@ -3565,21 +3592,40 @@ export function EmailCampaignsView({
                 </div>
               </div>
 
+              {/* Step Save Error Alert with Retry (TASK 003) */}
+              {stepSaveError && (
+                <div className="p-3 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-xs text-red-800 dark:text-red-200 flex flex-wrap items-center justify-between gap-2">
+                  <span>⚠️ 저장 오류: {stepSaveError.message}</span>
+                  <button
+                    type="button"
+                    disabled={isSavingStep}
+                    onClick={() => handleNavigateStep(stepSaveError.targetStep)}
+                    className="px-3 py-1 text-[11px] font-bold rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    다시 시도 (Retry)
+                  </button>
+                </div>
+              )}
+
               {/* Step Navigation Actions */}
               <div className="flex items-center justify-between pt-3 border-t border-zinc-100 dark:border-zinc-800">
                 <button
                   type="button"
+                  disabled={isSavingStep}
                   onClick={() => setCurrentStep(2)}
-                  className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 cursor-pointer"
+                  className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 disabled:opacity-50 cursor-pointer"
                 >
                   ← Back: Email Template &amp; Live Preview
                 </button>
                 <button
                   type="button"
+                  disabled={isSavingStep}
                   onClick={() => handleNavigateStep(4)}
-                  className="px-5 py-2 text-xs font-bold text-white bg-zinc-950 dark:bg-zinc-100 dark:text-zinc-950 rounded hover:bg-zinc-800 cursor-pointer transition-colors shadow-xs"
+                  className="px-5 py-2 text-xs font-bold text-white bg-zinc-950 dark:bg-zinc-100 dark:text-zinc-950 rounded hover:bg-zinc-800 active:bg-zinc-700 dark:hover:bg-zinc-200 dark:active:bg-zinc-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors shadow-xs"
                 >
-                  Next: Sample Personalization Review ({totalUniqueRecipients.length}명 대상) →
+                  {isSavingStep
+                    ? `수신자 ${totalUniqueRecipients.length}명 저장 중...`
+                    : `Next: Sample Personalization Review (${totalUniqueRecipients.length}명 대상) →`}
                 </button>
               </div>
             </div>
@@ -3590,9 +3636,14 @@ export function EmailCampaignsView({
         {currentStep === 4 && (
           <div className="bg-white dark:bg-zinc-900 rounded-lg border border-zinc-200 dark:border-zinc-800 p-5 shadow-xs space-y-4">
             <div className="border-b border-zinc-100 dark:border-zinc-800 pb-3">
-              <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-                4. Sample Recipient Review (Mandatory Pre-send Verification)
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+                  4. Sample Recipient Review (Mandatory Pre-send Verification)
+                </h3>
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700">
+                  선택 대상: {selectedCompanyIds.length}개 회사 · {totalUniqueRecipients.length}명 수신자
+                </span>
+              </div>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
                 선택된 후보 기업 중 실제 데이터를 바탕으로 치환된 개인화 변수, 이미지 렌더링 및 중앙 푸터 결합 결과를 사전 검증합니다. 외부 발송은 발생하지 않습니다.
               </p>
@@ -3636,7 +3687,7 @@ export function EmailCampaignsView({
                 <button
                   type="button"
                   onClick={() => setShowFullPreviewModal(true)}
-                  className="px-2.5 py-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded bg-white dark:bg-zinc-800 hover:bg-zinc-50 flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                  className="px-2.5 py-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 dark:hover:text-zinc-100 flex items-center gap-1.5 cursor-pointer shadow-2xs"
                 >
                   <span>⛶</span> 전체 화면 미리보기
                 </button>
@@ -3669,14 +3720,14 @@ export function EmailCampaignsView({
               <button
                 type="button"
                 onClick={() => setCurrentStep(3)}
-                className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 cursor-pointer"
               >
                 ← Back
               </button>
               <button
                 type="button"
                 onClick={() => handleNavigateStep(5)}
-                className="px-4 py-2 text-xs font-bold text-white bg-zinc-950 dark:bg-zinc-100 dark:text-zinc-950 rounded hover:bg-zinc-800 cursor-pointer"
+                className="px-4 py-2 text-xs font-bold text-white bg-zinc-950 dark:bg-zinc-100 dark:text-zinc-950 rounded hover:bg-zinc-800 active:bg-zinc-700 dark:hover:bg-zinc-200 dark:active:bg-zinc-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 Next: Test Send &amp; Dry Run →
               </button>
@@ -3736,7 +3787,7 @@ export function EmailCampaignsView({
                     <button
                       type="submit"
                       disabled={!newAllowlistEmail.trim() || isUpdatingAllowlist}
-                      className="px-3 py-1.5 text-xs font-bold text-white bg-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 hover:bg-zinc-800 rounded disabled:opacity-50 cursor-pointer"
+                      className="px-3 py-1.5 text-xs font-bold text-white bg-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 hover:bg-zinc-800 active:bg-zinc-700 dark:hover:bg-zinc-200 dark:active:bg-zinc-300 disabled:opacity-50 disabled:cursor-not-allowed rounded disabled:opacity-50 cursor-pointer"
                     >
                       {isUpdatingAllowlist ? "추가 중..." : "+ 허용 목록 추가"}
                     </button>
@@ -3945,7 +3996,7 @@ export function EmailCampaignsView({
                   type="button"
                   disabled={isRunningDryRun}
                   onClick={handleExecuteDryRun}
-                  className="px-4 py-2 text-xs font-bold text-white bg-zinc-950 dark:bg-zinc-100 dark:text-zinc-950 rounded hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2 text-xs font-bold text-white bg-zinc-950 dark:bg-zinc-100 dark:text-zinc-950 rounded hover:bg-zinc-800 active:bg-zinc-700 dark:hover:bg-zinc-200 dark:active:bg-zinc-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer disabled:opacity-50"
                 >
                   {isRunningDryRun ? "Simulating..." : "Execute Dry Run (0 Emails Sent)"}
                 </button>
@@ -3978,14 +4029,14 @@ export function EmailCampaignsView({
                 <button
                   type="button"
                   onClick={() => setCurrentStep(4)}
-                  className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                  className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 cursor-pointer"
                 >
                   ← Back
                 </button>
                 <button
                   type="button"
                   onClick={() => handleNavigateStep(6)}
-                  className="px-4 py-2 text-xs font-bold text-white bg-zinc-950 dark:bg-zinc-100 dark:text-zinc-950 rounded hover:bg-zinc-800 cursor-pointer"
+                  className="px-4 py-2 text-xs font-bold text-white bg-zinc-950 dark:bg-zinc-100 dark:text-zinc-950 rounded hover:bg-zinc-800 active:bg-zinc-700 dark:hover:bg-zinc-200 dark:active:bg-zinc-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   Next: Final Approval &amp; Activity →
                 </button>
@@ -4634,7 +4685,7 @@ export function EmailCampaignsView({
                 <button
                   type="button"
                   onClick={() => setCurrentStep(5)}
-                  className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                  className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 cursor-pointer"
                 >
                   ← Back to Test Send
                 </button>
@@ -4644,7 +4695,7 @@ export function EmailCampaignsView({
                     setViewMode("list");
                     refreshCampaignsAndTemplates();
                   }}
-                  className="px-4 py-2 text-xs font-bold text-white bg-zinc-950 dark:bg-zinc-100 dark:text-zinc-950 rounded hover:bg-zinc-800 cursor-pointer"
+                  className="px-4 py-2 text-xs font-bold text-white bg-zinc-950 dark:bg-zinc-100 dark:text-zinc-950 rounded hover:bg-zinc-800 active:bg-zinc-700 dark:hover:bg-zinc-200 dark:active:bg-zinc-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   Save &amp; Return to Campaign List
                 </button>
@@ -4876,7 +4927,7 @@ export function EmailCampaignsView({
             <button
               type="button"
               onClick={handleExecuteDuplicate}
-              className="px-4 py-1.5 text-xs font-bold rounded bg-zinc-950 dark:bg-zinc-100 text-white dark:text-zinc-950 hover:bg-zinc-800 cursor-pointer"
+              className="px-4 py-1.5 text-xs font-bold rounded bg-zinc-950 dark:bg-zinc-100 text-white dark:text-zinc-950 hover:bg-zinc-800 active:bg-zinc-700 dark:hover:bg-zinc-200 dark:active:bg-zinc-300 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               Confirm Duplicate
             </button>

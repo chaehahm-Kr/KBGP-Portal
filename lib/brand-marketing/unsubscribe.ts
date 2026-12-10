@@ -475,8 +475,8 @@ export async function checkEmailsSuppressionBatch(
     return resultMap;
   }
 
-  // 2. Query Supabase in chunks of 500
-  const CHUNK_SIZE = 500;
+  // 2. Query Supabase in safe URL-bounded chunks of 150 (prevents 414 URI Too Long on 750+ emails)
+  const CHUNK_SIZE = 150;
   try {
     const admin = customClient || createAdminClient();
 
