@@ -26,6 +26,7 @@ import {
   approveMarketingCampaign,
   duplicateMarketingTemplate,
   archiveMarketingTemplate,
+  archiveMarketingCampaign,
   restoreMarketingTemplate,
   deleteMarketingTemplate,
   deleteMarketingCampaign,
@@ -323,18 +324,7 @@ export async function archiveMarketingCampaignAction(
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const admin = await requireCampaignAdmin();
-    const existing = await getMarketingCampaignById(campaignId);
-    if (!existing.campaign) {
-      return { success: false, error: "Campaign not found" };
-    }
-
-    await saveMarketingCampaign(
-      {
-        ...existing.campaign,
-        status: "CANCELLED",
-      },
-      admin.userId
-    );
+    await archiveMarketingCampaign(campaignId, admin.email);
 
     try { revalidatePath("/admin/brand-marketing"); } catch {}
     return { success: true };

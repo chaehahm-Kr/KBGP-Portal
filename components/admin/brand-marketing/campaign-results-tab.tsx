@@ -89,6 +89,10 @@ export function CampaignResultsTab({
     let isMounted = true;
     setIsLoading(true);
     setErrorMsg(null);
+    // Clear the previous campaign's results so they are never shown under the new selection
+    setMetrics(null);
+    setCompanyResults([]);
+    setIssueRecipients([]);
 
     Promise.all([
       getCampaignResultsSummaryAction(selectedCampaignId),
@@ -106,6 +110,11 @@ export function CampaignResultsTab({
           setCompanyResults(companiesRes.results);
         } else {
           setCompanyResults([]);
+        }
+
+        const failure = [summaryRes, companiesRes].find((r) => !r.success);
+        if (failure) {
+          setErrorMsg(failure.error || "Failed to load campaign results");
         }
       })
       .catch((err) => {
@@ -457,13 +466,15 @@ export function CampaignResultsTab({
             </p>
           </div>
           <span className="text-xs font-semibold px-2.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
-            {companyResults.length} Contacted Companies
+            {isLoading ? "Loading..." : `${companyResults.length} Contacted Companies`}
           </span>
         </div>
 
         {companyResults.length === 0 ? (
           <div className="p-8 text-center text-xs text-zinc-400">
-            No company outreach records found for this campaign.
+            {isLoading
+              ? "Loading contacted companies..."
+              : "No company outreach records found for this campaign."}
           </div>
         ) : (
           <div className="overflow-x-auto">

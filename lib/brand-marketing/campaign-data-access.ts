@@ -412,9 +412,23 @@ export async function listMarketingCampaigns(
 
     if (!error && Array.isArray(data) && data.length > 0) {
       // Query recipient ledger summary to compute authoritative real delivery metrics
-      const { data: recipientRows } = await supabase
+      // Paged: the table exceeds PostgREST's 1,000-row cap, which made sent campaigns show Sent 0
+      const recipientQuery: any = supabase
         .from("marketing_campaign_recipients")
         .select("campaign_id, status, provider_message_id");
+      const { data: recipientRows, error: recipientError } =
+        typeof recipientQuery?.order === "function" && typeof recipientQuery?.range === "function"
+          ? await fetchAllRows<any>((from, to) =>
+              supabase
+                .from("marketing_campaign_recipients")
+                .select("campaign_id, status, provider_message_id")
+                .order("id", { ascending: true })
+                .range(from, to)
+            )
+          : await recipientQuery;
+      if (recipientError) {
+        console.error("[campaigns:list] Recipient ledger read failed:", recipientError.message);
+      }
 
       const deliveryMap: Record<
         string,
@@ -1401,7 +1415,10 @@ export async function saveMarketingCampaign(
       updated_by: userId || null,
       updated_at: now,
     };
-    await supabase.from("marketing_campaigns").upsert(row);
+    const { error: upsertError } = (await supabase.from("marketing_campaigns").upsert(row)) || {};
+    if (upsertError) {
+      console.error("[campaigns:save] DB upsert rejected:", upsertError.message);
+    }
   } catch (err) {
     console.warn("[campaigns:save] DB upsert failed:", err);
   }
@@ -1422,6 +1439,39 @@ export async function saveMarketingCampaign(
 
   memoryCampaigns.set(record.id, record);
   return record;
+}
+
+/**
+ * Archives a campaign (status CANCELLED) and clears its schedule so the scheduler can never pick it up.
+ * Updates only those columns, works for any approval status, and throws unless the DB confirms the change.
+ */
+export async function archiveMarketingCampaign(
+  campaignId: string,
+  adminEmail: string,
+  customClient?: SupabaseClient
+): Promise<void> {
+  const supabase = await getClient(customClient);
+  const { data, error } = await supabase
+    .from("marketing_campaigns")
+    .update({ status: "CANCELLED", scheduled_at: null, updated_at: new Date().toISOString() })
+    .eq("id", campaignId)
+    .select("id, status")
+    .maybeSingle();
+
+  if (error) {
+    console.error("[campaigns:archive] DB update rejected:", error.message);
+    throw new Error(`캠페인 보관 저장 실패: ${error.message}`);
+  }
+  if (data?.status !== "CANCELLED") {
+    throw new Error("캠페인 보관이 저장되지 않았습니다. 새로고침 후 다시 시도하세요.");
+  }
+
+  const cached = memoryCampaigns.get(campaignId);
+  if (cached) {
+    memoryCampaigns.set(campaignId, { ...cached, status: "CANCELLED", scheduledAt: null });
+  }
+
+  recordCampaignAuditLog(campaignId, "CAMPAIGN_ARCHIVED", true, { performedBy: adminEmail });
 }
 
 /**
