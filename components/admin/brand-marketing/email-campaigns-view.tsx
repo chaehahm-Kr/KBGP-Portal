@@ -524,7 +524,7 @@ export function EmailCampaignsView({
 
   const isProtectedCampaign = (c: MarketingCampaign) => {
     const protectedStatuses = ["APPROVED", "SCHEDULED", "SENDING", "COMPLETED"];
-    return protectedStatuses.includes(c.status) || c.approvalStatus === "APPROVED";
+    return protectedStatuses.includes(c.status) || c.approvalStatus === "APPROVED" || (c.stats?.sentCount || 0) > 0;
   };
 
   const handleConfirmDeleteCampaign = async () => {
