@@ -55,6 +55,17 @@ const memoryRecipients = new Map<string, MarketingCampaignRecipientItem[]>();
 const memoryLogs = new Map<string, CampaignAuditLogItem[]>();
 const memorySuppression = new Set<string>();
 
+/**
+ * Reports a rejected write to the caller instead of continuing as if it had been saved.
+ * Unit tests that run without a database keep using the in-memory stores.
+ */
+function failSave(label: string, err: unknown, customClient?: SupabaseClient): void {
+  const message = (err as { message?: string } | null)?.message || String(err);
+  console.error(`[campaigns:save] ${label}:`, message);
+  if (process.env.NODE_ENV === "test" && !customClient) return;
+  throw new Error(`${label}: ${message}`);
+}
+
 export async function getClient(customClient?: SupabaseClient): Promise<SupabaseClient> {
   if (customClient) return customClient;
   if (process.env.ENABLE_QA_ENVIRONMENT === "true" && process.env.QA_SUPABASE_URL) {
@@ -280,6 +291,7 @@ export async function deleteMarketingTemplate(
   }
 
   // 2. Check database campaigns if available
+  let deleteError: unknown = null;
   try {
     const supabase = await getClient(customClient);
     const { data: camps, error: campErr } = await supabase
@@ -288,7 +300,8 @@ export async function deleteMarketingTemplate(
       .eq("template_id", resolvedId)
       .limit(1);
 
-    if (!campErr && camps && camps.length > 0) {
+    if (campErr) throw campErr;
+    if (camps && camps.length > 0) {
       return {
         success: false,
         error: `Cannot delete template: It is referenced by campaign "${camps[0].name}". Please Archive the template instead.`,
@@ -296,12 +309,11 @@ export async function deleteMarketingTemplate(
     }
 
     const { error } = await supabase.from("marketing_templates").delete().eq("id", resolvedId);
-    if (error) {
-      console.warn("[campaigns:templates] DB delete warning:", error.message);
-    }
+    deleteError = error;
   } catch (err: any) {
-    console.warn("[campaigns:templates] DB delete exception:", err.message);
+    deleteError = err;
   }
+  if (deleteError) failSave("템플릿 DB 삭제 실패", deleteError, customClient);
 
   memoryTemplates.delete(resolvedId);
   return { success: true };
@@ -362,6 +374,7 @@ export async function saveMarketingTemplate(
     updatedAt: now,
   };
 
+  let saveError: unknown = null;
   try {
     const supabase = await getClient(customClient);
     const row: any = {
@@ -384,12 +397,11 @@ export async function saveMarketingTemplate(
     };
 
     const { error } = await supabase.from("marketing_templates").upsert(row);
-    if (error) {
-      console.warn("[campaigns:templates] DB upsert failed:", error.message);
-    }
+    saveError = error;
   } catch (err) {
-    console.warn("[campaigns:templates] DB exception, updating memory store:", err);
+    saveError = err;
   }
+  if (saveError) failSave("템플릿 DB 저장 실패", saveError, customClient);
 
   memoryTemplates.set(fullRecord.id, fullRecord);
   return fullRecord;
@@ -1314,8 +1326,9 @@ export async function saveMarketingCampaign(
   const now = new Date().toISOString();
 
   // If already existing, fetch prior to check for invalidating approval on edit
-  let existing = memoryCampaigns.get(campId);
-  if (!existing && isUuid(campId)) {
+  // (DB first: the in-memory copy belongs to one server instance and can be stale)
+  let existing: MarketingCampaign | undefined;
+  if (isUuid(campaign.id)) {
     try {
       const prior = await getMarketingCampaignById(campId, customClient);
       if (prior.campaign) {
@@ -1323,6 +1336,7 @@ export async function saveMarketingCampaign(
       }
     } catch {}
   }
+  if (!existing) existing = memoryCampaigns.get(campId);
   let approvalStatus = campaign.approvalStatus || existing?.approvalStatus || "PENDING";
   let status = campaign.status || existing?.status || "DRAFT";
 
@@ -1386,6 +1400,7 @@ export async function saveMarketingCampaign(
     updatedAt: now,
   };
 
+  let saveError: unknown = null;
   try {
     const supabase = await getClient(customClient);
     const row = {
@@ -1416,12 +1431,11 @@ export async function saveMarketingCampaign(
       updated_at: now,
     };
     const { error: upsertError } = (await supabase.from("marketing_campaigns").upsert(row)) || {};
-    if (upsertError) {
-      console.error("[campaigns:save] DB upsert rejected:", upsertError.message);
-    }
+    saveError = upsertError;
   } catch (err) {
-    console.warn("[campaigns:save] DB upsert failed:", err);
+    saveError = err;
   }
+  if (saveError) failSave("캠페인 DB 저장 실패", saveError, customClient);
 
   // Synchronize recipients to marketing_campaign_recipients table
   // (Only for unapproved campaigns; approved campaigns have their snapshots frozen)
@@ -3529,36 +3543,26 @@ export async function activateCampaignLiveMode(
   const supabase = await getClient(customClient);
 
   // Update stats JSONB and attempt is_live_mode_enabled column update
-  try {
-    const { error: colErr } = await supabase
-      .from("marketing_campaigns")
-      .update({
-        is_live_mode_enabled: true,
-        stats: updatedStats,
-        updated_at: nowIso,
-      })
-      .eq("id", campaignId);
+  const { error: colErr } = await supabase
+    .from("marketing_campaigns")
+    .update({
+      is_live_mode_enabled: true,
+      stats: updatedStats,
+      updated_at: nowIso,
+    })
+    .eq("id", campaignId);
 
-    if (colErr) {
-      // If DB constraint is still present, update stats JSON only
-      console.warn("[campaigns:live-mode] DB column update warned:", colErr.message);
-      await supabase
-        .from("marketing_campaigns")
-        .update({
-          stats: updatedStats,
-          updated_at: nowIso,
-        })
-        .eq("id", campaignId);
-    }
-  } catch (err: any) {
-    console.warn("[campaigns:live-mode] DB update exception:", err.message);
-    await supabase
+  if (colErr) {
+    // If the DB constraint on the column is still present, store the activation in stats only
+    console.warn("[campaigns:live-mode] DB column update warned:", colErr.message);
+    const { error: statsErr } = await supabase
       .from("marketing_campaigns")
       .update({
         stats: updatedStats,
         updated_at: nowIso,
       })
       .eq("id", campaignId);
+    if (statsErr) throw new Error(`LIVE 모드 활성화 저장 실패: ${statsErr.message}`);
   }
 
   // In-memory cache update
@@ -3619,24 +3623,15 @@ export async function deactivateCampaignLiveMode(
   };
 
   const supabase = await getClient(customClient);
-  try {
-    await supabase
-      .from("marketing_campaigns")
-      .update({
-        is_live_mode_enabled: false,
-        stats: updatedStats,
-        updated_at: nowIso,
-      })
-      .eq("id", campaignId);
-  } catch {
-    await supabase
-      .from("marketing_campaigns")
-      .update({
-        stats: updatedStats,
-        updated_at: nowIso,
-      })
-      .eq("id", campaignId);
-  }
+  const { error: offErr } = await supabase
+    .from("marketing_campaigns")
+    .update({
+      is_live_mode_enabled: false,
+      stats: updatedStats,
+      updated_at: nowIso,
+    })
+    .eq("id", campaignId);
+  if (offErr) throw new Error(`LIVE 모드 해제 저장 실패: ${offErr.message}`);
 
   memoryCampaigns.set(campaignId, {
     ...existing.campaign,

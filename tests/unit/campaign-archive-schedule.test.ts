@@ -2,7 +2,13 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { archiveMarketingCampaign, listMarketingCampaigns } from "@/lib/brand-marketing/campaign-data-access";
+import {
+  archiveMarketingCampaign,
+  deactivateCampaignLiveMode,
+  listMarketingCampaigns,
+  saveMarketingCampaign,
+  saveMarketingTemplate,
+} from "@/lib/brand-marketing/campaign-data-access";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 
@@ -63,5 +69,35 @@ describe("ADM-EMAIL-ARC-001: campaign list sent counts", () => {
     const [c] = await listMarketingCampaigns(client);
     expect(c.stats?.sentCount).toBe(300);
     expect(c.stats?.deliveredCount).toBe(300);
+  });
+});
+
+describe("ADM-EMAIL-SAVE-001: rejected writes are reported", () => {
+  function rejectingClient(existing: any = null) {
+    const q: any = {
+      upsert: async () => ({ error: { message: "violates check constraint" } }),
+      update: () => ({ eq: async () => ({ error: { message: "violates check constraint" } }) }),
+      select: () => q,
+      eq: () => q,
+      order: async () => ({ data: [], error: null }),
+      maybeSingle: async () => ({ data: existing, error: null }),
+      then: (resolve: any) => resolve({ data: [], error: null }),
+    };
+    return { from: () => q } as any;
+  }
+
+  it("saveMarketingCampaign throws instead of returning success", async () => {
+    await expect(saveMarketingCampaign({ name: "x" }, "u", rejectingClient())).rejects.toThrow("violates check");
+  });
+
+  it("saveMarketingTemplate throws instead of returning success", async () => {
+    await expect(
+      saveMarketingTemplate({ name: "x", htmlContent: "<p/>", subject: "s" }, "u", rejectingClient())
+    ).rejects.toThrow("violates check");
+  });
+
+  it("deactivateCampaignLiveMode throws when LIVE could not be turned off", async () => {
+    const client = rejectingClient({ id: ID, name: "c", status: "APPROVED", approval_status: "APPROVED", stats: {} });
+    await expect(deactivateCampaignLiveMode(ID, "admin@example.com", client)).rejects.toThrow("violates check");
   });
 });
