@@ -35,6 +35,7 @@ describe("ADM-EMAIL-APP-016: Campaign Batch Persistence & Webhook Resilience", (
       id: campaignId,
       name: "Batch Persistence Campaign",
       approval_status: "APPROVED",
+      template_id: "tpl-test-001",
       status: "APPROVED",
       is_live_mode_enabled: true,
       stats: {
@@ -119,6 +120,16 @@ describe("ADM-EMAIL-APP-016: Campaign Batch Persistence & Webhook Resilience", (
             insert: vi.fn().mockResolvedValue({ data: null, error: null }),
           };
         }
+        if (table === "marketing_templates") {
+          return {
+            select: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({
+                data: [{ id: "tpl-test-001", subject: "제목", html_content: "<p>본문</p>", plain_text: "본문" }],
+                error: null,
+              }),
+            }),
+          };
+        }
         if (table === "marketing_suppression_list") {
           return {
             select: vi.fn().mockReturnValue({
@@ -174,6 +185,7 @@ describe("ADM-EMAIL-APP-016: Campaign Batch Persistence & Webhook Resilience", (
       id: campaignId,
       name: "Fallback Campaign",
       approval_status: "APPROVED",
+      template_id: "tpl-test-001",
       status: "APPROVED",
       is_live_mode_enabled: true,
       stats: {
@@ -247,6 +259,16 @@ describe("ADM-EMAIL-APP-016: Campaign Batch Persistence & Webhook Resilience", (
               }),
             }),
             insert: vi.fn().mockResolvedValue({ data: null, error: null }),
+          };
+        }
+        if (table === "marketing_templates") {
+          return {
+            select: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({
+                data: [{ id: "tpl-test-001", subject: "제목", html_content: "<p>본문</p>", plain_text: "본문" }],
+                error: null,
+              }),
+            }),
           };
         }
         if (table === "marketing_suppression_list") {

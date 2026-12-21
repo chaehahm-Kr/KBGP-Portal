@@ -1603,10 +1603,14 @@ export async function runCampaignDryRun(
   let tplHtml = "<p>안녕하세요, {{company_name}} {{contact_name}} 귀하. {{brand_name}} 입점을 제안드립니다.</p>";
   let tplSubject = camp?.subjectOverride || "[K SELECT] {{company_name}}의 미국 뷰티 리테일 네트워크 진출을 제안드립니다";
 
-  if (camp?.templateId) {
+  if (!camp?.templateId) {
+    warnings.push("템플릿이 지정되지 않았습니다. 이 상태로는 실제 발송이 중단됩니다.");
+  } else {
     const tpls = await listMarketingTemplates({ status: "ALL" }, customClient);
     const activeTpl = tpls.find((t) => t.id === camp.templateId);
-    if (activeTpl) {
+    if (!activeTpl) {
+      warnings.push("캠페인의 템플릿을 찾을 수 없습니다. 이 상태로는 실제 발송이 중단됩니다.");
+    } else {
       tplHtml = activeTpl.htmlContent;
       if (!camp.subjectOverride && activeTpl.subject) {
         tplSubject = activeTpl.subject;
@@ -2826,6 +2830,35 @@ export function isUnsentTarget(r: {
 }
 
 /**
+ * Reads the campaign's template for a real send, straight from the database. Never substitutes other
+ * content: listMarketingTemplates falls back to built-in templates when the DB read fails.
+ */
+async function loadTemplateForSend(
+  templateId: string | null | undefined,
+  customClient?: SupabaseClient
+): Promise<{ html: string; subject: string; plainText: string }> {
+  if (!templateId) {
+    throw new Error("캠페인에 템플릿이 지정되지 않아 발송을 중단했습니다. Step 2에서 템플릿을 선택하세요.");
+  }
+  const supabase = await getClient(customClient);
+  const { data, error } = await supabase
+    .from("marketing_templates")
+    .select("id, subject, html_content, plain_text")
+    .order("created_at", { ascending: false });
+  if (error) {
+    throw new Error(`템플릿을 불러오지 못해 발송을 중단했습니다: ${error.message}`);
+  }
+  const row = (data || []).find((t: any) => t.id === templateId);
+  if (!row) {
+    throw new Error("캠페인의 템플릿을 찾을 수 없어 발송을 중단했습니다. Step 2에서 템플릿을 다시 선택하세요.");
+  }
+  if (!row.html_content?.trim()) {
+    throw new Error("템플릿 내용이 비어 있어 발송을 중단했습니다. 템플릿을 확인하세요.");
+  }
+  return { html: row.html_content, subject: row.subject || "", plainText: row.plain_text || "" };
+}
+
+/**
  * Atomically moves a campaign to SENDING. The status condition is evaluated by the database, so
  * only one server instance can win when two sends start at the same time.
  */
@@ -2994,6 +3027,16 @@ export async function executeCampaignRealDelivery(
     throw new Error("발송 가능한 미발송 적격 수신자가 없습니다. 모든 대상에게 이미 발송되었거나 적격 대상이 없습니다.");
   }
 
+  // Resolved before the campaign is locked: without its template nothing is sent and nothing changes
+  const template = await loadTemplateForSend(existing.campaign.templateId, customClient);
+  const templateHtml = template.html;
+  const templateSubject = existing.campaign.subjectOverride || template.subject;
+  const templatePlainText =
+    template.plainText || existing.campaign.customMessage || "K SELECT NETWORK 파트너십 제안 안내";
+  if (!templateSubject.trim()) {
+    throw new Error("이메일 제목이 비어 있어 발송을 중단했습니다. 제목을 입력한 후 다시 발송하세요.");
+  }
+
   activeDispatchingCampaigns.add(campaignId);
   let sentCount = 0;
   let failedCount = 0;
@@ -3012,23 +3055,6 @@ export async function executeCampaignRealDelivery(
   }
 
   try {
-
-  // 4. Resolve Template, Subject, and Footer Settings
-  let templateHtml = "<p>안녕하세요, {{company_name}} {{contact_name}} 귀하. {{brand_name}} 입점을 제안드립니다.</p>";
-  let templateSubject = existing.campaign.subjectOverride || "[K SELECT] {{company_name}}의 미국 뷰티 리테일 네트워크 진출을 제안드립니다";
-  let templatePlainText = existing.campaign.customMessage || "K SELECT NETWORK 파트너십 제안 안내";
-
-  if (existing.campaign.templateId) {
-    const tpls = await listMarketingTemplates({ status: "ALL" }, customClient);
-    const activeTpl = tpls.find((t) => t.id === existing.campaign?.templateId);
-    if (activeTpl) {
-      templateHtml = activeTpl.htmlContent;
-      templatePlainText = activeTpl.plainText || templatePlainText;
-      if (!existing.campaign.subjectOverride && activeTpl.subject) {
-        templateSubject = activeTpl.subject;
-      }
-    }
-  }
 
   const footerSettings = await getMarketingFooterSettings(customClient);
 

@@ -159,6 +159,7 @@ describe("ADM-EMAIL-APP-013: 699-Recipient LIVE Campaign Dispatch & Batch Engine
     const mockDbCamp = {
       id: campaignId,
       name: "699-Recipient Outreach",
+      template_id: "tpl-test-001",
       status: "APPROVED",
       approval_status: "APPROVED",
       is_live_mode_enabled: true,
@@ -207,6 +208,16 @@ describe("ADM-EMAIL-APP-013: 699-Recipient LIVE Campaign Dispatch & Batch Engine
             upsert: upsertSpy,
             update: vi.fn().mockReturnValue({
               eq: vi.fn().mockResolvedValue({ error: null }),
+            }),
+          };
+        }
+        if (table === "marketing_templates") {
+          return {
+            select: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({
+                data: [{ id: "tpl-test-001", subject: "제목", html_content: "<p>본문</p>", plain_text: "본문" }],
+                error: null,
+              }),
             }),
           };
         }

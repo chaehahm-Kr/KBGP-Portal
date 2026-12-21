@@ -240,6 +240,7 @@ describe("ADM-EMAIL-APP-007: Stuck SENDING State, Unlock Reconciliation & Intern
       name: "New Brand Outreach Campaign",
       status: "APPROVED",
       approval_status: "APPROVED",
+      template_id: "tpl-default-001",
       approved_by: adminEmail,
       approved_at: new Date(Date.now() - 3600000).toISOString(),
       approval_snapshot: {
