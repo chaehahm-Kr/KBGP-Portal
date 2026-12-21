@@ -244,33 +244,40 @@ export async function processResendWebhookEvent(
 
   let recipient = recipients && recipients.length > 0 ? recipients[0] : null;
 
-  // Fallback lookup: if not matched by provider_message_id and recipientEmail is present, match by email
-  if (!recipient && recipientEmail) {
-    const q = supabase
-      .from("marketing_campaign_recipients")
-      .select("id, campaign_id, recipient_email, status, provider_message_id, sent_at, delivered_at")
-      .eq("recipient_email", recipientEmail);
+  // Not stored yet (event arrived first, or the server stopped before saving): use the tags that only
+  // campaign emails carry. Never match by email address: invitations, password resets and test sends
+  // to the same person would be recorded as campaign results.
+  if (!recipient) {
+    const tags = event?.data?.tags;
+    const tag = (name: string): string | undefined =>
+      Array.isArray(tags) ? tags.find((t: any) => t?.name === name)?.value : tags?.[name];
+    const taggedRecipientId = tag("recipient_id");
+    const taggedCampaignId = tag("campaign_id");
 
-    const { data: fallbackRecipients } = typeof (q as any)?.order === "function"
-      ? await (q as any).order("updated_at", { ascending: false }).limit(1)
-      : typeof (q as any)?.limit === "function"
-      ? await (q as any).limit(1)
-      : await q;
+    if (taggedRecipientId && taggedCampaignId) {
+      const { data: tagged } = await supabase
+        .from("marketing_campaign_recipients")
+        .select("id, campaign_id, recipient_email, status, provider_message_id, sent_at, delivered_at")
+        .eq("id", taggedRecipientId)
+        .limit(1);
+      const match = tagged?.[0];
 
-    if (fallbackRecipients && fallbackRecipients.length > 0) {
-      const fallback = fallbackRecipients[0];
-      recipient = fallback;
-      // Backfill provider_message_id if missing
-      if (fallback && !fallback.provider_message_id) {
-        try {
-          await supabase
-            .from("marketing_campaign_recipients")
-            .update({ provider_message_id: emailId, updated_at: nowIso })
-            .eq("id", fallback.id);
-          fallback.provider_message_id = emailId;
-        } catch (backfillErr: any) {
-          console.warn(`[delivery] Warning backfilling provider_message_id for ${recipientEmail}:`, backfillErr?.message);
-        }
+      if (match && match.campaign_id === taggedCampaignId && !match.provider_message_id) {
+        const status = ["PENDING", "QUEUED", "FAILED"].includes(match.status) ? "SENT" : match.status;
+        const values = {
+          provider_message_id: emailId,
+          status,
+          sent_at: match.sent_at || eventTimestamp,
+          error_message: null,
+          updated_at: nowIso,
+        };
+        const { error: linkError } = await supabase
+          .from("marketing_campaign_recipients")
+          .update(values)
+          .eq("id", match.id);
+        // Fail the webhook so Resend retries it
+        if (linkError) throw new Error(`Failed to link campaign recipient: ${linkError.message}`);
+        recipient = { ...match, provider_message_id: emailId, status, sent_at: values.sent_at };
       }
     }
   }
@@ -293,7 +300,7 @@ export async function processResendWebhookEvent(
       emailId,
       providerEventId,
       eventType,
-      reason: "No campaign recipient matched provider message ID or recipient email",
+      reason: "No campaign recipient matched provider message ID or campaign tags",
     };
   }
 

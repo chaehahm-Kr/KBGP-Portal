@@ -248,7 +248,7 @@ describe("ADM-EMAIL-APP-013: 699-Recipient LIVE Campaign Dispatch & Batch Engine
     // Check performance: 699 recipients processed in under 5000ms (5 seconds)
     expect(elapsedMs).toBeLessThan(5000);
 
-    // Verify batch upserts were called (699 items in chunks of 100 = 7 upsert calls)
-    expect(upsertSpy).toHaveBeenCalledTimes(7);
+    // Outcomes are stored per recipient, never by rewriting whole rows
+    expect(upsertSpy).not.toHaveBeenCalled();
   });
 });

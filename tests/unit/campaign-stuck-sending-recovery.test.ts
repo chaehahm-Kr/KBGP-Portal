@@ -367,7 +367,7 @@ describe("ADM-EMAIL-APP-007: Stuck SENDING State, Unlock Reconciliation & Intern
   });
 
   // TEST 6: In-Flight Error Recovery reverts status to APPROVED on pre-send failure
-  it("Test 6: In-flight fatal error before any email sent reverts status back to APPROVED", async () => {
+  it("Test 6: Provider failure with an unknown outcome is not left ready to resend", async () => {
     process.env.ENABLE_LIVE_MARKETING_CAMPAIGN_DISPATCH = "true";
     mockCampaignRecord.status = "APPROVED";
 
@@ -380,8 +380,9 @@ describe("ADM-EMAIL-APP-007: Stuck SENDING State, Unlock Reconciliation & Intern
       executeCampaignRealDelivery(dummyCampaignId, adminEmail, { mode: "LIVE" }, mockClient)
     ).rejects.toThrow("Fatal connection timeout to SES");
 
-    // In-flight error recovery must have automatically rolled back status to APPROVED!
-    expect(mockCampaignRecord.status).toBe("APPROVED");
+    // A timeout does not prove the email was not sent, so the campaign must not return to APPROVED
+    expect(mockCampaignRecord.status).toBe("COMPLETED");
+    expect(mockRecipients.some((r) => r.status === "QUEUED")).toBe(true);
   });
 
   // TEST 7: Controlled Internal Test Mode dispatches only to allowlisted mailbox safely

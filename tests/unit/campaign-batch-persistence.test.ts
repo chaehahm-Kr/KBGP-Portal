@@ -26,8 +26,8 @@ describe("ADM-EMAIL-APP-016: Campaign Batch Persistence & Webhook Resilience", (
     vi.restoreAllMocks();
   });
 
-  it("1. executeCampaignRealDelivery passes complete recipient rows (including company_id & company_name_kr) to upsert", async () => {
-    let capturedUpsertPayload: any[] = [];
+  it("1. executeCampaignRealDelivery stores each recipient outcome without rewriting the row", async () => {
+    let storedOutcomes: any[] = [];
     const campaignId = "camp-batch-persist-001";
     const companyId = "comp-uuid-1234-5678";
 
@@ -101,13 +101,12 @@ describe("ADM-EMAIL-APP-016: Campaign Batch Persistence & Webhook Resilience", (
                 return res;
               }),
             }),
-            upsert: vi.fn().mockImplementation((payload: any[]) => {
-              capturedUpsertPayload = payload;
-              return Promise.resolve({ data: null, error: null });
-            }),
-            update: vi.fn().mockReturnValue({
-              eq: vi.fn().mockResolvedValue({ data: null, error: null }),
-            }),
+            update: vi.fn().mockImplementation((values: any) => ({
+              eq: vi.fn().mockImplementation((_col: string, id: string) => {
+                if (values.status === "SENT") storedOutcomes.push({ id, ...values });
+                return Promise.resolve({ data: null, error: null });
+              }),
+            })),
           };
         }
         if (table === "marketing_campaign_logs") {
@@ -156,23 +155,17 @@ describe("ADM-EMAIL-APP-016: Campaign Batch Persistence & Webhook Resilience", (
     );
 
     expect(result.success).toBe(true);
-    expect(capturedUpsertPayload.length).toBe(2);
+    expect(storedOutcomes.length).toBe(2);
 
-    // Verify all critical NOT NULL columns are present
-    for (const item of capturedUpsertPayload) {
+    // Only delivery columns are written: rewriting whole rows could undo a webhook update
+    for (const item of storedOutcomes) {
       expect(item.id).toBeDefined();
-      expect(item.campaign_id).toBe(campaignId);
-      expect(item.company_id).toBe(companyId);
-      expect(item.company_name_kr).toBeDefined();
-      expect(item.company_name_kr.length).toBeGreaterThan(0);
-      expect(item.recipient_email).toBeDefined();
-      expect(item.send_eligibility).toBe("ELIGIBLE");
-      expect(item.status).toBe("SENT");
       expect(item.provider_message_id).toBeDefined();
+      expect(item.recipient_email).toBeUndefined();
     }
   });
 
-  it("2. executeCampaignRealDelivery falls back to per-recipient update if upsert returns error", async () => {
+  it("2. executeCampaignRealDelivery stores outcomes per recipient", async () => {
     const campaignId = "camp-batch-fallback-002";
     const companyId = "comp-uuid-9999";
     const updatedIds: string[] = [];
@@ -296,7 +289,7 @@ describe("ADM-EMAIL-APP-016: Campaign Batch Persistence & Webhook Resilience", (
     expect(updatedIds).toContain("rec-fallback-001");
   });
 
-  it("3. processResendWebhookEvent falls back to matching by recipient_email when provider_message_id is unmapped", async () => {
+  it("3. processResendWebhookEvent does not match by recipient_email when provider_message_id is unmapped", async () => {
     const unmappedEmailId = "resend-unmapped-msg-777";
     const recipientEmail = "contact@branddelta.com";
     const campaignId = "camp-delta-888";
@@ -396,10 +389,10 @@ describe("ADM-EMAIL-APP-016: Campaign Batch Persistence & Webhook Resilience", (
     });
 
     expect(result.success).toBe(true);
-    expect(result.status).toBe("processed");
-    expect(result.campaignId).toBe(campaignId);
-    expect(backfilledProviderId).toBe(unmappedEmailId);
-    expect(ledgerCampaignId).toBe(campaignId);
+    // Without campaign tags this could be any email to the same person (invite, password reset, test send)
+    expect(result.status).toBe("ignored");
+    expect(backfilledProviderId).toBeNull();
+    expect(ledgerCampaignId).toBeNull();
   });
 
   it("4. sendEmailBatch properly processes and returns results for multiple payloads", async () => {

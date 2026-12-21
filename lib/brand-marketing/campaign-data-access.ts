@@ -1,4 +1,5 @@
 import "server-only";
+import nodeCrypto from "node:crypto";
 import { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -40,7 +41,13 @@ import {
 import { DEFAULT_MARKETING_TEMPLATES, resolveTemplateId } from "./default-templates";
 import { compileImageTemplateToHtml } from "./image-template-compiler";
 import { personalizeEmail, validateSendReadyHtml } from "./personalization-engine";
-import { sendEmail, sendEmailBatch, maskEmailAddress, isRecipientAllowlisted } from "@/lib/notifications/email";
+import {
+  sendEmail,
+  sendEmailBatch,
+  maskEmailAddress,
+  isRecipientAllowlisted,
+  type BatchSendResult,
+} from "@/lib/notifications/email";
 import {
   getMarketingTestAllowlist,
   isTestRecipientAllowlisted,
@@ -989,13 +996,13 @@ export async function syncCampaignRecipients(
     let existingRows: any[] = [];
     const existingQuery: any = supabase
       .from("marketing_campaign_recipients")
-      .select("id, recipient_email")
+      .select("id, recipient_email, status, provider_message_id")
       .eq("campaign_id", campaignId);
     if (typeof existingQuery?.order === "function" && typeof existingQuery?.range === "function") {
       const { data: allExisting, error: exErr } = await fetchAllRows<any>((from, to) =>
         supabase
           .from("marketing_campaign_recipients")
-          .select("id, recipient_email")
+          .select("id, recipient_email, status, provider_message_id")
           .eq("campaign_id", campaignId)
           .order("id", { ascending: true })
           .range(from, to)
@@ -1012,13 +1019,22 @@ export async function syncCampaignRecipients(
       if (r.recipient_email) existingMap.set(r.recipient_email.toLowerCase(), r.id);
     });
 
+    // Rows that were already sent (or whose send is unconfirmed) are history: never reset or delete them,
+    // otherwise re-saving a campaign would make its recipients look unsent.
+    const isSendHistory = (r: any) =>
+      ["QUEUED", "SENT", "DELIVERED", "BOUNCED"].includes(r.status) ||
+      isGenuineProviderMessageId(r.provider_message_id);
+    const historyEmails = new Set(
+      existingRows.filter(isSendHistory).map((r: any) => r.recipient_email?.toLowerCase())
+    );
+
     // 2. Identify rows to delete (emails that are no longer in selection)
     // Note: Deduplicated candidates share the same email, but we only store the non-duplicate row in the table
     // because uq_campaign_recipient_lower_email enforces 1 row per email per campaign.
     const persistableItems = recipientItems.filter((r) => r.sendEligibility !== "EXCLUDED_DUPLICATE");
     const currentEmails = new Set(persistableItems.map((r) => r.recipientEmail.toLowerCase()));
     const toDeleteIds = existingRows
-      .filter((r: any) => !currentEmails.has(r.recipient_email?.toLowerCase()))
+      .filter((r: any) => !isSendHistory(r) && !currentEmails.has(r.recipient_email?.toLowerCase()))
       .map((r: any) => r.id);
 
     if (toDeleteIds.length > 0) {
@@ -1053,7 +1069,7 @@ export async function syncCampaignRecipients(
     const isUuid = (val?: string | null) =>
       Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
 
-    const dbRows = persistableItems.map((r) => {
+    const dbRows = persistableItems.filter((r) => !historyEmails.has(r.recipientEmail.trim().toLowerCase())).map((r) => {
       const existingId = existingMap.get(r.recipientEmail.toLowerCase());
       const rowId = existingId || (isUuid(r.id) ? r.id : (crypto.randomUUID ? crypto.randomUUID() : undefined));
       const companyId = (isUuid(r.companyId) && (verifiedCompIds.size === 0 || verifiedCompIds.has(r.companyId))) ? r.companyId : fallbackCompanyId;
@@ -2790,6 +2806,100 @@ export function isGenuineProviderMessageId(id?: string | null): boolean {
   return !id.startsWith("sim_");
 }
 
+/**
+ * Recipients that may still be sent to. QUEUED means a send was started and its outcome is not
+ * confirmed, so it is excluded: resending could deliver the same email twice.
+ */
+export function isUnsentTarget(r: {
+  sendEligibility?: string | null;
+  status?: string | null;
+  providerMessageId?: string | null;
+}): boolean {
+  return (
+    r.sendEligibility === "ELIGIBLE" &&
+    r.status !== "SENT" &&
+    r.status !== "DELIVERED" &&
+    r.status !== "BOUNCED" &&
+    r.status !== "QUEUED" &&
+    !isGenuineProviderMessageId(r.providerMessageId)
+  );
+}
+
+/**
+ * Atomically moves a campaign to SENDING. The status condition is evaluated by the database, so
+ * only one server instance can win when two sends start at the same time.
+ */
+async function claimCampaignForSending(
+  supabase: SupabaseClient,
+  campaignId: string,
+  expectedStatus: string,
+  nowIso: string
+): Promise<void> {
+  const base: any = supabase
+    .from("marketing_campaigns")
+    .update({ status: "SENDING", updated_at: nowIso })
+    .eq("id", campaignId);
+
+  // Simplified unit-test clients do not support chained conditions
+  if (process.env.NODE_ENV === "test" && typeof base?.eq !== "function") {
+    await base;
+    return;
+  }
+
+  const { data, error } = await base
+    .eq("status", expectedStatus)
+    .eq("approval_status", "APPROVED")
+    .select("id");
+  if (error) throw new Error(`발송 잠금 설정 실패로 발송하지 않았습니다: ${error.message}`);
+  if (!data || data.length !== 1) {
+    throw new Error("다른 발송이 이미 시작되었거나 캠페인 상태가 변경되어 발송하지 않았습니다. 새로고침 후 확인하세요.");
+  }
+}
+
+/**
+ * Marks recipients QUEUED before the provider is called. Throws when the mark is not stored, in
+ * which case nothing may be sent.
+ */
+async function markRecipientsQueued(supabase: SupabaseClient, ids: string[], nowIso: string): Promise<void> {
+  const values = { status: "QUEUED", error_message: null, updated_at: nowIso };
+  const base: any = supabase.from("marketing_campaign_recipients").update(values);
+  if (process.env.NODE_ENV === "test" && typeof base?.in !== "function") {
+    for (const id of ids) {
+      await supabase.from("marketing_campaign_recipients").update(values).eq("id", id);
+    }
+    return;
+  }
+  const { error } = await base.in("id", ids);
+  if (error) throw new Error(`발송 전 기록 저장 실패로 발송을 중단했습니다: ${error.message}`);
+}
+
+/**
+ * Stores per-recipient outcomes. With onlyIfQueued, a row a webhook already advanced
+ * (e.g. DELIVERED) is left alone. A row that cannot be stored stays QUEUED and is not resent.
+ */
+async function storeRecipientOutcomes(
+  supabase: SupabaseClient,
+  rows: Array<{ id: string; values: Record<string, unknown> }>,
+  onlyIfQueued: boolean
+): Promise<void> {
+  const write = async (row: { id: string; values: Record<string, unknown> }) => {
+    const base: any = supabase.from("marketing_campaign_recipients").update(row.values).eq("id", row.id);
+    const res = await (onlyIfQueued && typeof base?.eq === "function" ? base.eq("status", "QUEUED") : base);
+    if (res?.error) throw new Error(res.error.message);
+  };
+  for (const group of chunkArray(rows, 20)) {
+    await Promise.all(
+      group.map(async (row) => {
+        try {
+          await write(row).catch(() => write(row));
+        } catch (err: any) {
+          console.error(`[campaigns:dispatch] Outcome not stored for recipient ${row.id}:`, err?.message);
+        }
+      })
+    );
+  }
+}
+
 const activeDispatchingCampaigns = new Set<string>();
 
 export async function executeCampaignRealDelivery(
@@ -2866,11 +2976,7 @@ export async function executeCampaignRealDelivery(
   // 2. Resolve eligible recipient targets with strict deduplication
   const recipients = existing.recipients || [];
   let targets = recipients.filter(
-    (r) =>
-      r.sendEligibility === "ELIGIBLE" &&
-      r.status !== "SENT" &&
-      r.status !== "DELIVERED" &&
-      !isGenuineProviderMessageId(r.providerMessageId)
+    isUnsentTarget
   );
 
   if (options?.internalTestOnly && options.approvedInternalRecipient) {
@@ -2892,17 +2998,20 @@ export async function executeCampaignRealDelivery(
   let sentCount = 0;
   let failedCount = 0;
   let blockedSuppressed = 0;
+  let unknownCount = 0;
   const previousStatus = existing.campaign.status;
+  const supabase = await getClient(customClient);
+  const nowIso = new Date().toISOString();
+
+  // Must stay outside the try below: losing the race must not roll back the winner's status
+  try {
+    await claimCampaignForSending(supabase, campaignId, previousStatus, nowIso);
+  } catch (claimErr) {
+    activeDispatchingCampaigns.delete(campaignId);
+    throw claimErr;
+  }
 
   try {
-    const supabase = await getClient(customClient);
-    const nowIso = new Date().toISOString();
-
-    // Idempotency Lock: Set campaign status to SENDING
-    await supabase
-      .from("marketing_campaigns")
-      .update({ status: "SENDING", updated_at: nowIso })
-      .eq("id", campaignId);
 
   // 4. Resolve Template, Subject, and Footer Settings
   let templateHtml = "<p>안녕하세요, {{company_name}} {{contact_name}} 귀하. {{brand_name}} 입점을 제안드립니다.</p>";
@@ -2929,7 +3038,13 @@ export async function executeCampaignRealDelivery(
 
   type PreparedItem = {
     recipient: MarketingCampaignRecipientItem;
-    payload?: { to: string; subject: string; text: string; html: string };
+    payload?: {
+      to: string;
+      subject: string;
+      text: string;
+      html: string;
+      tags: Array<{ name: string; value: string }>;
+    };
     status: "EXCLUDED_SUPPRESSED" | "FAILED" | "READY";
     exclusionReason?: string;
     errorMessage?: string;
@@ -2996,192 +3111,104 @@ export async function executeCampaignRealDelivery(
         subject: personalized.subject,
         text: personalized.plainText || "K SELECT Marketing",
         html: assembledHtml,
+        tags: [
+          { name: "campaign_id", value: campaignId },
+          { name: "recipient_id", value: r.id },
+        ],
       },
     });
   }
 
   // Filter out READY items for provider dispatch
   const readyItems = preparedItems.filter((item) => item.status === "READY" && item.payload);
-  const readyPayloads = readyItems.map((item) => item.payload!);
 
-  // Dispatch via batch email gateway (chunks of up to 100), with fallback to sendEmail if mocked in unit tests
-  const sendResults =
-    typeof sendEmailBatch === "function"
-      ? await sendEmailBatch(readyPayloads)
-      : await Promise.all(readyPayloads.map((p) => sendEmail(p)));
-
-  // Recipient DB rows to persist
-  const recipientDbUpdates: any[] = [];
-
-  // Suppressed and preflight failed rows
-  for (const item of preparedItems) {
-    if (item.status === "EXCLUDED_SUPPRESSED") {
-      recipientDbUpdates.push({
+  // Suppressed and preflight failed rows (nothing is sent to them)
+  await storeRecipientOutcomes(
+    supabase,
+    preparedItems
+      .filter((item) => item.status !== "READY")
+      .map((item) => ({
         id: item.recipient.id,
-        campaign_id: campaignId,
-        company_id: item.recipient.companyId,
-        contact_id: item.recipient.contactId || null,
-        recipient_email: item.recipient.recipientEmail,
-        recipient_name: item.recipient.recipientName || null,
-        company_name_kr: item.recipient.companyNameKr || "미지정",
-        company_name_en: item.recipient.companyNameEn || null,
-        brand_name: item.recipient.brandName || null,
-        custom_message_override: item.recipient.customMessageOverride || null,
-        send_eligibility: "EXCLUDED_SUPPRESSED",
-        exclusion_reason: item.exclusionReason,
-        status: "FAILED",
-        error_message: item.errorMessage,
-        updated_at: nowIso,
-      });
-    } else if (item.status === "FAILED") {
-      recipientDbUpdates.push({
-        id: item.recipient.id,
-        campaign_id: campaignId,
-        company_id: item.recipient.companyId,
-        contact_id: item.recipient.contactId || null,
-        recipient_email: item.recipient.recipientEmail,
-        recipient_name: item.recipient.recipientName || null,
-        company_name_kr: item.recipient.companyNameKr || "미지정",
-        company_name_en: item.recipient.companyNameEn || null,
-        brand_name: item.recipient.brandName || null,
-        custom_message_override: item.recipient.customMessageOverride || null,
-        send_eligibility: item.recipient.sendEligibility || "ELIGIBLE",
-        exclusion_reason: item.recipient.exclusionReason || null,
-        status: "FAILED",
-        error_message: item.errorMessage,
-        updated_at: nowIso,
-      });
+        values: {
+          status: "FAILED",
+          error_message: item.errorMessage,
+          updated_at: nowIso,
+          ...(item.status === "EXCLUDED_SUPPRESSED"
+            ? { send_eligibility: "EXCLUDED_SUPPRESSED", exclusion_reason: item.exclusionReason }
+            : {}),
+        },
+      })),
+    false
+  );
+
+  // Dispatch in chunks of 100: mark QUEUED -> send -> store outcome. If the server stops at any
+  // point, recipients whose outcome is unknown stay QUEUED and are never picked up again.
+  const readyChunks = chunkArray(readyItems, 100);
+  for (let c = 0; c < readyChunks.length; c++) {
+    const items = readyChunks[c];
+    const payloads = items.map((item) => item.payload!);
+    await markRecipientsQueued(supabase, items.map((item) => item.recipient.id), nowIso);
+
+    const idempotencyKey = `campaign-${campaignId}-${nodeCrypto
+      .createHash("sha256")
+      .update(JSON.stringify(payloads))
+      .digest("hex")}`;
+    let results: BatchSendResult[];
+    try {
+      results =
+        typeof sendEmailBatch === "function"
+          ? await sendEmailBatch(payloads, { idempotencyKey })
+          : await Promise.all(payloads.map((p) => sendEmail(p)));
+    } catch (sendErr) {
+      unknownCount += items.length;
+      throw sendErr;
     }
-  }
 
-  // Sent and provider rejected rows
-  for (let i = 0; i < readyItems.length; i++) {
-    const item = readyItems[i];
-    const res = sendResults[i];
-
-    if (res?.success && res.messageId) {
-      sentCount++;
-      recipientDbUpdates.push({
-        id: item.recipient.id,
-        campaign_id: campaignId,
-        company_id: item.recipient.companyId,
-        contact_id: item.recipient.contactId || null,
-        recipient_email: item.recipient.recipientEmail,
-        recipient_name: item.recipient.recipientName || null,
-        company_name_kr: item.recipient.companyNameKr || "미지정",
-        company_name_en: item.recipient.companyNameEn || null,
-        brand_name: item.recipient.brandName || null,
-        custom_message_override: item.recipient.customMessageOverride || null,
-        send_eligibility: item.recipient.sendEligibility || "ELIGIBLE",
-        exclusion_reason: item.recipient.exclusionReason || null,
-        status: "SENT",
-        provider_message_id: res.messageId,
-        sent_at: nowIso,
-        error_message: null,
-        updated_at: nowIso,
-      });
-    } else {
-      failedCount++;
-      recipientDbUpdates.push({
-        id: item.recipient.id,
-        campaign_id: campaignId,
-        company_id: item.recipient.companyId,
-        contact_id: item.recipient.contactId || null,
-        recipient_email: item.recipient.recipientEmail,
-        recipient_name: item.recipient.recipientName || null,
-        company_name_kr: item.recipient.companyNameKr || "미지정",
-        company_name_en: item.recipient.companyNameEn || null,
-        brand_name: item.recipient.brandName || null,
-        custom_message_override: item.recipient.customMessageOverride || null,
-        send_eligibility: item.recipient.sendEligibility || "ELIGIBLE",
-        exclusion_reason: item.recipient.exclusionReason || null,
-        status: "FAILED",
-        error_message: res?.error || "Email provider rejected send",
-        updated_at: nowIso,
-      });
-    }
-  }
-
-  // Upsert recipient status in chunks of 100 (with fallback to update on error or for unit test mocks)
-  const recipientTable = supabase.from("marketing_campaign_recipients");
-  if (typeof recipientTable?.upsert === "function") {
-    const UPSERT_CHUNK_SIZE = 100;
-    for (let i = 0; i < recipientDbUpdates.length; i += UPSERT_CHUNK_SIZE) {
-      const chunk = recipientDbUpdates.slice(i, i + UPSERT_CHUNK_SIZE);
-      try {
-        const { error: upsertErr } = await supabase
-          .from("marketing_campaign_recipients")
-          .upsert(chunk, { onConflict: "id" });
-
-        if (upsertErr) {
-          console.error(
-            "[campaigns:dispatch] Recipient status batch upsert error, falling back to individual updates:",
-            upsertErr.message
-          );
-          for (const rUp of chunk) {
-            try {
-              await supabase
-                .from("marketing_campaign_recipients")
-                .update({
-                  status: rUp.status,
-                  provider_message_id: rUp.provider_message_id,
-                  sent_at: rUp.sent_at,
-                  error_message: rUp.error_message,
-                  send_eligibility: rUp.send_eligibility,
-                  exclusion_reason: rUp.exclusion_reason,
-                  updated_at: rUp.updated_at,
-                })
-                .eq("id", rUp.id);
-            } catch (indivErr: any) {
-              console.error(
-                `[campaigns:dispatch] Fallback update failed for recipient ${rUp.id}:`,
-                indivErr?.message
-              );
-            }
-          }
-        }
-      } catch (e: any) {
-        console.warn("[campaigns:dispatch] Recipient status batch upsert exception:", e.message);
-        for (const rUp of chunk) {
-          try {
-            await supabase
-              .from("marketing_campaign_recipients")
-              .update({
-                status: rUp.status,
-                provider_message_id: rUp.provider_message_id,
-                sent_at: rUp.sent_at,
-                error_message: rUp.error_message,
-                send_eligibility: rUp.send_eligibility,
-                exclusion_reason: rUp.exclusion_reason,
-                updated_at: rUp.updated_at,
-              })
-              .eq("id", rUp.id);
-          } catch {}
-        }
+    const outcomes: Array<{ id: string; values: Record<string, unknown> }> = [];
+    items.forEach((item, i) => {
+      const res = results[i];
+      if (res?.success && res.messageId) {
+        sentCount++;
+        outcomes.push({
+          id: item.recipient.id,
+          values: {
+            status: "SENT",
+            provider_message_id: res.messageId,
+            sent_at: nowIso,
+            error_message: null,
+            updated_at: nowIso,
+          },
+        });
+      } else if (!res || res.outcomeUnknown) {
+        unknownCount++;
+        outcomes.push({
+          id: item.recipient.id,
+          values: {
+            error_message: `발송 결과 미확인 (자동 재발송 제외): ${res?.error || "no response"}`,
+            updated_at: nowIso,
+          },
+        });
+      } else {
+        failedCount++;
+        outcomes.push({
+          id: item.recipient.id,
+          values: {
+            status: "FAILED",
+            error_message: res.error || "Email provider rejected send",
+            updated_at: nowIso,
+          },
+        });
       }
-    }
-  } else {
-    for (const rUp of recipientDbUpdates) {
-      try {
-        await supabase
-          .from("marketing_campaign_recipients")
-          .update({
-            status: rUp.status,
-            provider_message_id: rUp.provider_message_id,
-            sent_at: rUp.sent_at,
-            error_message: rUp.error_message,
-            send_eligibility: rUp.send_eligibility,
-            exclusion_reason: rUp.exclusion_reason,
-            updated_at: rUp.updated_at,
-          })
-          .eq("id", rUp.id);
-      } catch {}
-    }
+    });
+    await storeRecipientOutcomes(supabase, outcomes, true);
+
+    // Respect the Resend rate limit between chunks
+    if (c + 1 < readyChunks.length) await new Promise((resolve) => setTimeout(resolve, 600));
   }
 
   // 6. Post-Dispatch State Resolution
   const finalDeliveryStatus: "SENT" | "PARTIAL" | "FAILED" =
-    failedCount > 0 && sentCount > 0
+    unknownCount > 0 || (failedCount > 0 && sentCount > 0)
       ? "PARTIAL"
       : failedCount > 0 && sentCount === 0
       ? "FAILED"
@@ -3234,6 +3261,7 @@ export async function executeCampaignRealDelivery(
     totalEvaluated: targets.length,
     sentCount,
     failedCount,
+    unknownCount,
     blockedSuppressed,
     performedBy: adminEmail,
   }, adminEmail);
@@ -3248,7 +3276,7 @@ export async function executeCampaignRealDelivery(
     totalBlockedSuppressed: blockedSuppressed,
     totalFailed: failedCount,
     isSimulated: false,
-    message: `실제 발송 완료: 총 ${sentCount}건 전송 접수 완료 (실패: ${failedCount}건, 수신거부 차단: ${blockedSuppressed}건). 전달(Delivered)은 프로바이더 웹훅 확인 후 갱신됩니다.`,
+    message: `실제 발송 완료: 총 ${sentCount}건 전송 접수 완료 (실패: ${failedCount}건, 수신거부 차단: ${blockedSuppressed}건${unknownCount > 0 ? `, 결과 미확인: ${unknownCount}건 - 중복 방지를 위해 재발송 제외` : ""}). 전달(Delivered)은 프로바이더 웹훅 확인 후 갱신됩니다.`,
   };
   } catch (err: any) {
     // IN-FLIGHT ERROR RECOVERY (ADM-EMAIL-APP-007)
@@ -3259,7 +3287,7 @@ export async function executeCampaignRealDelivery(
       const supabase = await getClient(customClient);
       const rollbackIso = new Date().toISOString();
       const rollbackStatus: CampaignStatus =
-        sentCount > 0
+        sentCount + unknownCount > 0
           ? "COMPLETED"
           : ((previousStatus as string) === "APPROVED" || (previousStatus as string) === "SIMULATED" ? (previousStatus as CampaignStatus) : "APPROVED");
 
@@ -3286,6 +3314,7 @@ export async function executeCampaignRealDelivery(
         {
           error: err?.message || String(err),
           sentCount,
+          unknownCount,
           rollbackStatus,
           performedBy: adminEmail,
         },
@@ -3382,14 +3411,17 @@ export async function unlockCampaignSend(
   const recipients = existing.recipients || [];
   // Calculate verified uncontacted eligible recipients
   const unsentTargets = recipients.filter(
-    (r) =>
-      r.sendEligibility === "ELIGIBLE" &&
-      r.status !== "SENT" &&
-      r.status !== "DELIVERED" &&
-      !isGenuineProviderMessageId(r.providerMessageId)
+    isUnsentTarget
   );
 
   if (unsentTargets.length === 0) {
+    if (isStaleSendingRecovery) {
+      const { error: finishError } = await (await getClient(customClient))
+        .from("marketing_campaigns")
+        .update({ status: "COMPLETED", updated_at: new Date().toISOString() })
+        .eq("id", campaignId);
+      if (finishError) throw new Error(`캠페인 상태 정리 실패: ${finishError.message}`);
+    }
     throw new Error("모든 적격 수신자에게 이미 발송이 완료되어 잠금 해제할 대상이 없습니다. (중복 발송 방지)");
   }
 
@@ -3517,11 +3549,7 @@ export async function activateCampaignLiveMode(
 
   const recipients = existing.recipients || [];
   const unsentTargets = recipients.filter(
-    (r) =>
-      r.sendEligibility === "ELIGIBLE" &&
-      r.status !== "SENT" &&
-      r.status !== "DELIVERED" &&
-      !isGenuineProviderMessageId(r.providerMessageId)
+    isUnsentTarget
   );
 
   const nowIso = new Date().toISOString();

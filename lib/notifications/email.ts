@@ -10,6 +10,8 @@ export type EmailPayload = {
     filename: string;
     content: string; // base64 encoded string
   }>;
+  /** Returned by Resend in webhook events; names/values allow only A-Z a-z 0-9 _ - */
+  tags?: Array<{ name: string; value: string }>;
 };
 
 /**
@@ -161,16 +163,24 @@ export async function sendEmail(payload: EmailPayload): Promise<{
  * Supports up to 100 emails per request chunk with per-recipient personalization.
  * Enforces identical non-production simulation safety guards.
  */
+export type BatchSendResult = {
+  success: boolean;
+  messageId?: string;
+  error?: string;
+  simulated?: boolean;
+  /** The provider may have accepted the email but no answer arrived. Never resend automatically. */
+  outcomeUnknown?: boolean;
+};
+
 export async function sendEmailBatch(
-  payloads: EmailPayload[]
-): Promise<Array<{ success: boolean; messageId?: string; error?: string; simulated?: boolean }>> {
+  payloads: EmailPayload[],
+  options?: { idempotencyKey?: string }
+): Promise<BatchSendResult[]> {
   if (payloads.length === 0) {
     return [];
   }
 
-  const results: Array<{ success: boolean; messageId?: string; error?: string; simulated?: boolean }> = new Array(
-    payloads.length
-  );
+  const results: BatchSendResult[] = new Array(payloads.length);
 
   // 1. Verify Resend credentials are configured
   if (!serverEnv.RESEND_API_KEY || !serverEnv.EMAIL_FROM_ADDRESS) {
@@ -216,23 +226,36 @@ export async function sendEmailBatch(
     const chunkPayloads = chunkIndices.map((idx) => payloads[idx]);
 
     try {
-      const response = await fetch("https://api.resend.com/emails/batch", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${serverEnv.RESEND_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(
-          chunkPayloads.map((p) => ({
-            from: serverEnv.EMAIL_FROM_ADDRESS,
-            to: p.to,
-            subject: p.subject,
-            text: p.text,
-            html: p.html,
-            attachments: p.attachments,
-          }))
-        ),
-      });
+      const request = () =>
+        fetch("https://api.resend.com/emails/batch", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${serverEnv.RESEND_API_KEY}`,
+            "Content-Type": "application/json",
+            ...(options?.idempotencyKey ? { "Idempotency-Key": `${options.idempotencyKey}-${c}` } : {}),
+          },
+          body: JSON.stringify(
+            chunkPayloads.map((p) => ({
+              from: serverEnv.EMAIL_FROM_ADDRESS,
+              to: p.to,
+              subject: p.subject,
+              text: p.text,
+              html: p.html,
+              attachments: p.attachments,
+              tags: p.tags,
+            }))
+          ),
+        });
+
+      let response: Response;
+      try {
+        response = await request();
+      } catch (networkErr) {
+        // Retrying is only safe when Resend can recognise the repeated request
+        if (!options?.idempotencyKey) throw networkErr;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        response = await request();
+      }
 
       if (!response.ok) {
         const errorText = await response.text();
@@ -241,6 +264,7 @@ export async function sendEmailBatch(
           results[idx] = {
             success: false,
             error: `Resend HTTP ${response.status}: ${errorText}`,
+            outcomeUnknown: response.status >= 500 || response.status === 409,
           };
         }
         continue;
@@ -281,6 +305,7 @@ export async function sendEmailBatch(
         results[idx] = {
           success: false,
           error: err?.message || "Resend 배치 전송 중 네트워크 오류",
+          outcomeUnknown: true,
         };
       }
     }
