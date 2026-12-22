@@ -11,8 +11,9 @@ import {
   duplicatePreset,
   deleteCustomPreset,
   renamePreset,
-  ScenarioGroupStructure 
+  ScenarioGroupStructure
 } from "@/lib/pricing/actions";
+import { ImportCostSettingsSection } from "./import-cost-settings-section";
 
 interface Props {
   presets: any[];
@@ -254,7 +255,11 @@ export function ScenarioSettingsTab({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+    <div className="space-y-6">
+      {/* KSN-LC-001: Global Import Cost, Container & Target Margin Settings */}
+      <ImportCostSettingsSection />
+
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
       
       {/* 1. 좌측 프리셋 셀렉터 사이드바 */}
       <div className="lg:col-span-1 space-y-4">
@@ -826,7 +831,7 @@ export function ScenarioSettingsTab({
           </div>
         </div>
       )}
-
+      </div>
     </div>
   );
 }

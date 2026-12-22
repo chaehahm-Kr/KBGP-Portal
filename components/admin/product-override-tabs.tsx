@@ -60,6 +60,8 @@ import {
   setProductManufacturingFacilitiesAction,
 } from "@/lib/compliance/v1-product-actions";
 import { stageLargeFiles } from "@/lib/files/stage-form-files";
+import { CatalogLandedCostSection } from "@/components/admin/products/catalog-landed-cost-section";
+import { validateProductLogistics } from "@/lib/landed-cost-v1";
 
 interface PendingImageFile {
   id: string;
@@ -2494,7 +2496,7 @@ export function ProductOverrideTabs({
             <div className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 space-y-4">
               <div className="flex items-center justify-between border-b border-zinc-100 pb-2 dark:border-zinc-800">
                 <h3 className="text-xs font-bold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider">
-                  제품 기준/기본 가격 정보 (Default / Master Pricing)
+                  SECTION 1: 제품 기준/기본 가격 정보 (Default / Master Pricing)
                 </h3>
                 <span className="text-[10px] text-zinc-400 font-semibold uppercase">Catalog Master Reference</span>
               </div>
@@ -2687,6 +2689,50 @@ export function ProductOverrideTabs({
                   </div>
                 )}
               </div>
+
+              {/* KSN-LC-001: SECTION 2 (Estimated Landed Cost) & SECTION 3 (Target Margin, Recommended Pricing & Reverse FOB) */}
+              <CatalogLandedCostSection
+                productId={product.id}
+                fobUnitCostUsd={(() => {
+                  const raw = ovPriceUsdFob.trim() !== "" ? Number(ovPriceUsdFob) : Number(product.price_usd_fob);
+                  return Number.isFinite(raw) && raw > 0 ? raw : null;
+                })()}
+                logistics={{
+                  packageWidthCm: Number(ovPackageWidth || product.package_width) || null,
+                  packageDepthCm: Number(ovPackageDepth || product.package_depth) || null,
+                  packageHeightCm: Number(ovPackageHeight || product.package_height) || null,
+                  packageWeightG: Number(ovPackageWeight || product.package_weight) || null,
+                  cartonPackQty: Number(ovCartonPackQty || product.carton_pack_qty) || null,
+                  cartonWidthCm: Number(ovCartonWidth || product.carton_width) || null,
+                  cartonDepthCm: Number(ovCartonDepth || product.carton_depth) || null,
+                  cartonHeightCm: Number(ovCartonHeight || product.carton_height) || null,
+                  cartonWeightKg: Number(ovCartonWeight || product.carton_weight) || null,
+                  storedCartonCbm: Number(ovCartonCbm || product.carton_cbm) || null,
+                }}
+                curationLandedCostUsd={(() => {
+                  const n = Number(ovLandedCost);
+                  return ovLandedCost.trim() !== "" && Number.isFinite(n) && n > 0 ? n : null;
+                })()}
+                curationWholesaleUsd={(() => {
+                  const n = Number(ovWholesalePrice);
+                  return ovWholesalePrice.trim() !== "" && Number.isFinite(n) && n > 0 ? n : null;
+                })()}
+                curationSrpUsd={(() => {
+                  const n = Number(ovSuggestRetailPrice);
+                  return ovSuggestRetailPrice.trim() !== "" && Number.isFinite(n) && n > 0 ? n : null;
+                })()}
+                curationMapUsd={(() => {
+                  const n = Number(ovMapPrice);
+                  return ovMapPrice.trim() !== "" && Number.isFinite(n) && n > 0 ? n : null;
+                })()}
+                onNavigateToLogistics={() => setActiveTab("logistics")}
+                onApplyRecommendedPrices={({ wholesaleUsd, srpUsd, landedCostUsd }) => {
+                  setOvLandedCost(landedCostUsd.toFixed(2));
+                  setOvWholesalePrice(wholesaleUsd.toFixed(2));
+                  setOvSuggestRetailPrice(srpUsd.toFixed(2));
+                }}
+                onLandedCostSynced={(cost) => setOvLandedCost(cost.toFixed(2))}
+              />
 
               {/* Admin Curation Pricing & Realtime Margin Calculator */}
               <div className="pt-6 border-t border-zinc-100 dark:border-zinc-800 space-y-4">
@@ -3187,6 +3233,53 @@ export function ProductOverrideTabs({
                   <span>❓ 컨테이너 규격 가이드</span>
                 </button>
               </div>
+
+              {/* KSN-LC-001: Cross-Field Logistics Validation Banner (e.g. CABW-001 Carton vs Package Weight) */}
+              {(() => {
+                const logCheck = validateProductLogistics({
+                  packageWidthCm: Number(ovPackageWidth || product.package_width) || null,
+                  packageDepthCm: Number(ovPackageDepth || product.package_depth) || null,
+                  packageHeightCm: Number(ovPackageHeight || product.package_height) || null,
+                  packageWeightG: Number(ovPackageWeight || product.package_weight) || null,
+                  cartonPackQty: Number(ovCartonPackQty || product.carton_pack_qty) || null,
+                  cartonWidthCm: Number(ovCartonWidth || product.carton_width) || null,
+                  cartonDepthCm: Number(ovCartonDepth || product.carton_depth) || null,
+                  cartonHeightCm: Number(ovCartonHeight || product.carton_height) || null,
+                  cartonWeightKg: Number(ovCartonWeight || product.carton_weight) || null,
+                  storedCartonCbm: Number(ovCartonCbm || product.carton_cbm) || null,
+                });
+                const crossFieldErrors = logCheck.issues.filter(
+                  (i) => i.code === "CARTON_WEIGHT_LESS_THAN_PACKAGES" || i.code === "INVALID_CARTON_DIMENSIONS" || i.code === "INVALID_CARTON_WEIGHT" || i.code === "INVALID_CARTON_PACK_QTY"
+                );
+                const cbmWarnings = logCheck.issues.filter((i) => i.code === "CARTON_CBM_MISMATCH");
+                if (crossFieldErrors.length === 0 && cbmWarnings.length === 0) return null;
+                return (
+                  <div className="space-y-2">
+                    {crossFieldErrors.length > 0 && (
+                      <div className="p-3.5 rounded-lg border border-red-300 dark:border-red-900 bg-red-50/80 dark:bg-red-950/30 text-xs text-red-800 dark:text-red-200 space-y-1">
+                        <div className="font-bold text-red-900 dark:text-red-100">
+                          🚨 물류 데이터 교차 검증 오류 (자동 Landed Cost 산출 차단)
+                        </div>
+                        {crossFieldErrors.map((err, i) => (
+                          <p key={i} className="text-[11px] leading-relaxed">
+                            • {err.message}
+                          </p>
+                        ))}
+                        <p className="text-[10px] text-red-600 dark:text-red-300">
+                          * 시스템은 제품 데이터를 임의로 수정하지 않습니다. 위 2. 패키지 규격 또는 3. 마스터 카톤 규격에서 값을 확인·수정해 주세요.
+                        </p>
+                      </div>
+                    )}
+                    {cbmWarnings.length > 0 && (
+                      <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 text-[11px] text-amber-800 dark:text-amber-200">
+                        {cbmWarnings.map((w, i) => (
+                          <p key={i}>ℹ️ {w.message}</p>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Missing specs guidance banner */}
               {getMissingContainerSimFields().length > 0 && (
