@@ -5,6 +5,8 @@ import { CalculatorTab } from "@/components/admin/pricing/calculator-tab";
 import { SavedCalculationsTab } from "@/components/admin/pricing/saved-calculations-tab";
 import { ScenarioSettingsTab } from "@/components/admin/pricing/scenario-settings-tab";
 import { getPricingPresets } from "@/lib/pricing/actions";
+import { getGlobalImportCostSettingsAction } from "@/lib/landed-cost-v1/server-actions";
+import type { GlobalImportCostSettings } from "@/lib/landed-cost-v1";
 
 interface Props {
   initialPresets: any[];
@@ -12,6 +14,7 @@ interface Props {
   initialSettings: any[];
   initialSavedCalculations: any[];
   initialProducts: any[];
+  initialGlobalImportSettings: GlobalImportCostSettings;
 }
 
 export function PricingProfitabilityClient({
@@ -20,6 +23,7 @@ export function PricingProfitabilityClient({
   initialSettings,
   initialSavedCalculations,
   initialProducts,
+  initialGlobalImportSettings,
 }: Props) {
   // [개선 완료] Landed Cost & Cargo를 1차 대메뉴 탭으로 좌측 정렬 배치
   const [activeTab, setActiveTab] = useState<"calculator" | "landed_cost" | "saved" | "settings">("calculator");
@@ -27,6 +31,16 @@ export function PricingProfitabilityClient({
   const [presets, setPresets] = useState(initialPresets);
   const [savedCalcs, setSavedCalcs] = useState(initialSavedCalculations);
   const [settingsData, setSettingsData] = useState(initialSettings);
+  const [globalImportSettings, setGlobalImportSettings] = useState<GlobalImportCostSettings>(initialGlobalImportSettings);
+
+  const handleRefreshGlobalImportSettings = async () => {
+    try {
+      const refreshed = await getGlobalImportCostSettingsAction();
+      setGlobalImportSettings(refreshed.settings);
+    } catch (e) {
+      console.error("Failed to refresh global import settings:", e);
+    }
+  };
 
   const [calculatorFormToLoad, setCalculatorFormToLoad] = useState<any | null>(null);
 
@@ -88,6 +102,8 @@ export function PricingProfitabilityClient({
             scenarios={initialScenarios}
             settings={settingsData}
             products={initialProducts}
+            globalImportSettings={globalImportSettings}
+            onRefreshGlobalImportSettings={handleRefreshGlobalImportSettings}
             initialFormToLoad={calculatorFormToLoad}
             onSaveSuccess={(newCalc) => {
               setSavedCalcs([newCalc, ...savedCalcs]);

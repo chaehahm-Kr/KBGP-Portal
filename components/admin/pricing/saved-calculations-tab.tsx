@@ -175,9 +175,25 @@ export function SavedCalculationsTab({
                             />
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap">
-                            <div className="font-semibold text-zinc-900 dark:text-zinc-100">{item.name}</div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold text-zinc-900 dark:text-zinc-100">{item.name}</span>
+                              {item.shipping_method === "OCEAN_FCL" ? (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
+                                  Ocean FCL {item.container_type || "40HQ"}
+                                </span>
+                              ) : item.landed_cost_v1_snapshot ? (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
+                                  Express V1
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
+                                  Legacy
+                                </span>
+                              )}
+                            </div>
                             <div className="text-[10px] text-zinc-400 dark:text-zinc-500 mt-0.5">
                               {item.products?.name ? `연결: ${item.products.name}` : "직접 임시 시뮬레이션"}
+                              {item.landed_cost_per_unit ? ` · Landed $${Number(item.landed_cost_per_unit).toFixed(2)}` : ""}
                             </div>
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-center text-[10px] font-bold uppercase text-zinc-600 dark:text-zinc-400">

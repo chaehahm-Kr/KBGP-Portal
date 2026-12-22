@@ -1,5 +1,6 @@
 import "server-only";
 import { getPricingPresets, getPricingScenarios, getScenarioSettings, getSavedCalculations, getProductsList } from "@/lib/pricing/actions";
+import { getGlobalImportCostSettingsAction } from "@/lib/landed-cost-v1/server-actions";
 import { PricingProfitabilityClient } from "./pricing-client";
 
 export const metadata = {
@@ -9,12 +10,13 @@ export const metadata = {
 
 export default async function PricingProfitabilityPage() {
   // 병렬 데이터 페칭 (디폴트로 null을 넘겨 레거시/기본 요율 데이터 획득)
-  const [presets, scenarios, settings, savedCalculations, products] = await Promise.all([
+  const [presets, scenarios, settings, savedCalculations, products, globalImportRes] = await Promise.all([
     getPricingPresets(),
     getPricingScenarios(),
     getScenarioSettings(null),
     getSavedCalculations(),
     getProductsList(),
+    getGlobalImportCostSettingsAction(),
   ]);
 
   return (
@@ -34,6 +36,7 @@ export default async function PricingProfitabilityPage() {
         initialSettings={settings}
         initialSavedCalculations={savedCalculations}
         initialProducts={products}
+        initialGlobalImportSettings={globalImportRes.settings}
       />
     </div>
   );

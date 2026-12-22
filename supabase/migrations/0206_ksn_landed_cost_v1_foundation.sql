@@ -208,14 +208,14 @@ CREATE POLICY "Admin staff access landed_cost_import_settings"
   USING (
     EXISTS (
       SELECT 1 FROM public.staff_members sm
-      WHERE sm.user_id = auth.uid()
+      WHERE sm.id = auth.uid()
         AND sm.status = 'active'
     )
   )
   WITH CHECK (
     EXISTS (
       SELECT 1 FROM public.staff_members sm
-      WHERE sm.user_id = auth.uid()
+      WHERE sm.id = auth.uid()
         AND sm.status = 'active'
     )
   );
@@ -228,7 +228,7 @@ CREATE POLICY "Admin staff read landed_cost_import_settings_history"
   USING (
     EXISTS (
       SELECT 1 FROM public.staff_members sm
-      WHERE sm.user_id = auth.uid()
+      WHERE sm.id = auth.uid()
         AND sm.status = 'active'
     )
   );
@@ -241,14 +241,14 @@ CREATE POLICY "Admin staff access product_landed_cost_estimates"
   USING (
     EXISTS (
       SELECT 1 FROM public.staff_members sm
-      WHERE sm.user_id = auth.uid()
+      WHERE sm.id = auth.uid()
         AND sm.status = 'active'
     )
   )
   WITH CHECK (
     EXISTS (
       SELECT 1 FROM public.staff_members sm
-      WHERE sm.user_id = auth.uid()
+      WHERE sm.id = auth.uid()
         AND sm.status = 'active'
     )
   );

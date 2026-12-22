@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getTradingProductDetailData } from "@/lib/product/trading-actions";
+import { getTradingLandedCostManagementDataAction } from "@/lib/landed-cost-v1/trading-simulator-actions";
 import { TradingProductDetail } from "@/components/admin/trading-product-detail";
 
 export const metadata: Metadata = {
@@ -14,7 +15,10 @@ export default async function AdminTradingProductDetailPage({
 }) {
   const { id } = await params;
 
-  const data = await getTradingProductDetailData(id);
+  const [data, landedCostManagement] = await Promise.all([
+    getTradingProductDetailData(id),
+    getTradingLandedCostManagementDataAction(id),
+  ]);
 
   if (!data || !data.product) {
     notFound();
@@ -44,6 +48,7 @@ export default async function AdminTradingProductDetailPage({
         costSummary={data.costSummary}
         historyLogs={data.historyLogs}
         inboundSummary={data.inboundSummary}
+        landedCostManagement={landedCostManagement}
       />
     </div>
   );

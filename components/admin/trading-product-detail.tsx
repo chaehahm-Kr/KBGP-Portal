@@ -27,6 +27,8 @@ import { evaluateHubVisibility, type HubVisibilityEvaluation } from "@/lib/produ
 import { resolveActiveMarketingBadges } from "@/lib/product/badge-utils";
 import { RetailerSalesPolicyCard } from "@/components/admin/retailer-sales-policy-card";
 import { HubBadgesCard } from "@/components/admin/hub-badges-card";
+import { TradingLandedCostSection } from "@/components/admin/trading-landed-cost-section";
+import type { TradingLandedCostManagementData } from "@/lib/landed-cost-v1/trading-simulator-actions";
 import { RetailerShortDescriptionCard } from "@/components/admin/retailer-short-description-card";
 import {
   INVENTORY_ADJUSTMENT_REASONS,
@@ -195,6 +197,7 @@ interface TradingProductDetailProps {
   costSummary?: any;
   historyLogs?: any[];
   inboundSummary?: InboundSummaryItem;
+  landedCostManagement?: TradingLandedCostManagementData | null;
 }
 
 const TRADING_COLORS: Record<string, string> = {
@@ -306,6 +309,7 @@ export function TradingProductDetail({
     nextEta: null,
     destinationWarehouseName: null,
   },
+  landedCostManagement = null,
 }: TradingProductDetailProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -799,18 +803,23 @@ export function TradingProductDetail({
     }
 
     historyLogs.forEach((log: any) => {
-      if (log.change_type === "COST_OVERRIDE") {
+      if (log.change_type === "COST_OVERRIDE" || log.change_type === "COST_CONFIRMATION") {
         const after = log.after_value || {};
         const before = log.before_value || {};
         const newOverride = after.override_landed_cost !== undefined ? after.override_landed_cost : null;
         const prevOverride = before.override_landed_cost !== undefined ? before.override_landed_cost : null;
+        const isConfirm = log.change_type === "COST_CONFIRMATION";
 
         events.push({
           id: `override-${log.id}`,
           date: new Date(log.created_at).toISOString().split("T")[0],
           timestamp: new Date(log.created_at).getTime(),
-          eventType: newOverride !== null ? "MANUAL_OVERRIDE" : "OVERRIDE_CLEARED",
-          title: newOverride !== null ? "Manual Cost Override (수동 원가 적용)" : "Cost Override Cleared (오버라이드 해제)",
+          eventType: isConfirm ? "COST_CONFIRMATION" : newOverride !== null ? "MANUAL_OVERRIDE" : "OVERRIDE_CLEARED",
+          title: isConfirm
+            ? `Operational Cost Confirmed (${after.confirmed_landed_cost_source || "Confirmed"})`
+            : newOverride !== null
+            ? "Manual Cost Override (수동 원가 적용)"
+            : "Cost Override Cleared (오버라이드 해제)",
           caseNumber: "-",
           receivedQty: "-",
           acquisitionCost: "-",
@@ -820,7 +829,7 @@ export function TradingProductDetail({
           newEffectiveCost: newOverride !== null ? newOverride : product.baseLandedCost,
           overrideCost: newOverride,
           reason: log.reason || after.reason || "Manual adjustment",
-          user: log.creator?.full_name || "Admin",
+          user: after.confirmed_by_name || log.creator?.full_name || "Admin",
           status: newOverride === product.overrideLandedCost ? "Active" : "Superseded",
         });
       }
@@ -875,7 +884,7 @@ export function TradingProductDetail({
         filterGroup = "INV";
       } else if (["PRICING", "PROMOTION"].includes(category)) {
         filterGroup = "PRICE";
-      } else if (["COST", "COST_OVERRIDE"].includes(category)) {
+      } else if (["COST", "COST_OVERRIDE", "COST_CONFIRMATION"].includes(category)) {
         filterGroup = "COST";
       } else if (["STATUS", "VISIBILITY", "HUB_BADGE"].includes(category)) {
         filterGroup = "HUB";
@@ -2103,7 +2112,16 @@ export function TradingProductDetail({
       {/* ========================================================================= */}
       {activeTab === "price" && (
         <div className="space-y-6">
-          {/* Pricing Overview & Modals Trigger Card */}
+          {/* SECTION 1: INLINE LANDED COST MANAGEMENT (KSN-LC-002) */}
+          {landedCostManagement && (
+            <TradingLandedCostSection
+              productId={product.id}
+              initialData={landedCostManagement}
+              onOpenPricingModal={() => setIsPricingModalOpen(true)}
+            />
+          )}
+
+          {/* SECTION 2: Pricing Overview & Modals Trigger Card */}
           <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-zinc-100 dark:border-zinc-800 pb-3">
               <div>
@@ -2216,7 +2234,7 @@ export function TradingProductDetail({
                   </button>
                 </div>
                 <div className="text-xl font-bold text-indigo-600 dark:text-indigo-400">
-                  ${product.effectiveLandedCost.toFixed(2)}
+                  {product.effectiveLandedCost > 0 ? `$${product.effectiveLandedCost.toFixed(2)}` : "Unconfirmed / Not Available"}
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-zinc-200 dark:border-zinc-800">
                   <div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { 
   calculatePresetProfitability, 
   CalculationInputs, 
@@ -17,6 +17,14 @@ import {
   fetchTwoDayShippingCost,
   ScenarioGroupStructure 
 } from "@/lib/pricing/actions";
+import {
+  calculateExpressLandedCost,
+  type ContainerType,
+  type GlobalImportCostSettings,
+  type LandedCostCalculationResult as SharedLandedCostResult,
+  type ShippingMethodId,
+} from "@/lib/landed-cost-v1";
+import { OceanFclSimulatorPanel } from "./ocean-fcl-simulator-panel";
 
 interface Props {
   activeSubTab: "calculator" | "landed_cost"; 
@@ -24,11 +32,13 @@ interface Props {
   scenarios: any[];
   settings: ScenarioGroupStructure[];
   products: any[];
+  globalImportSettings?: GlobalImportCostSettings;
+  onRefreshGlobalImportSettings?: () => void;
   initialFormToLoad?: any | null;
   onSaveSuccess: (newCalc: any) => void;
 }
 
-export function CalculatorTab({ activeSubTab, presets, scenarios, settings: initialSettings, products, initialFormToLoad, onSaveSuccess }: Props) {
+export function CalculatorTab({ activeSubTab, presets, scenarios, settings: initialSettings, products, globalImportSettings, initialFormToLoad, onSaveSuccess }: Props) {
   // -----------------------------------------------------------------------------
   // [기본값 설정] 분석모드: 목표가 역산, 채널: Offline B2B, 단위: USD, 세부목표: 15%, 소매마진: 50%
   // -----------------------------------------------------------------------------
@@ -90,7 +100,25 @@ export function CalculatorTab({ activeSubTab, presets, scenarios, settings: init
   const [maxCartonWeight, setMaxCartonWeight] = useState<number>(25.0);
   const [emptyCartonWeight, setEmptyCartonWeight] = useState<number>(1.0);
   const [cartonAllowance, setCartonAllowance] = useState<number>(1.5);
-  const [importTaxAllowanceRate, setImportTaxAllowanceRate] = useState<number>(10.0); 
+  const [importTaxAllowanceRate, setImportTaxAllowanceRate] = useState<number>(globalImportSettings?.defaultDutyRatePct ?? 15.0);
+
+  // [KSN-LC-002] Shipping Method & Ocean FCL integration state
+  const [shippingMethod, setShippingMethod] = useState<ShippingMethodId>(
+    globalImportSettings?.defaultShippingMethod || "OCEAN_FCL"
+  );
+  const [oceanResult, setOceanResult] = useState<SharedLandedCostResult | null>(null);
+  const [oceanContainerType, setOceanContainerType] = useState<ContainerType>(
+    globalImportSettings?.defaultContainerType || "40HQ"
+  );
+  const [lastSavedCalcId, setLastSavedCalcId] = useState<string | null>(null);
+
+  const handleOceanResultChange = useCallback(
+    (res: SharedLandedCostResult | null, ct: ContainerType) => {
+      setOceanResult(res);
+      setOceanContainerType(ct);
+    },
+    []
+  );
 
   // C. TwoDay 배송비 비동기 상태
   const [twodayStatus, setTwodayStatus] = useState<"pending" | "success" | "failed">("pending");
@@ -518,6 +546,48 @@ export function CalculatorTab({ activeSubTab, presets, scenarios, settings: init
     landedCostOutput.landedCostPerUnitUSD = calculatedLandedCostPerUnit;
   }
 
+  // [KSN-LC-002] Authoritative Express V1 Result via Agent 1's shared engine (explicitly handles missing/failed quotes without substituting $0)
+  const hasValidExpressQuote =
+    shippingCostEntryType === "manual"
+      ? manualFullCartonCostKRW > 0 || manualPartialCartonCostKRW > 0
+      : twodayStatus === "success" && totalUSDShippingCost > 0;
+
+  const expressV1Result: SharedLandedCostResult | null = useMemo(() => {
+    if (!globalImportSettings) return null;
+    return calculateExpressLandedCost({
+      fobUnitCostUsd: brandCostUSD > 0 ? brandCostUSD : null,
+      importQuantity,
+      expressShippingTotalUsd: hasValidExpressQuote ? totalUSDShippingCost : null,
+      shippingQuoteSource: shippingCostEntryType === "manual" ? "MANUAL_ESTIMATE" : "TWODAY_API",
+      globalSettings: globalImportSettings,
+      dutyRatePctOverride: importTaxAllowanceRate,
+      otherImportCostTotalUsd: 0,
+      purpose: "SIMULATED_SCENARIO",
+    });
+  }, [
+    globalImportSettings,
+    brandCostUSD,
+    importQuantity,
+    hasValidExpressQuote,
+    totalUSDShippingCost,
+    shippingCostEntryType,
+    importTaxAllowanceRate,
+  ]);
+
+  const activeSharedResult = shippingMethod === "OCEAN_FCL" ? oceanResult : expressV1Result;
+  const activeFreightForCalc =
+    shippingMethod === "OCEAN_FCL" && oceanResult?.isReady && oceanResult.breakdown
+      ? oceanResult.breakdown.totalLogisticsCostUsd
+      : totalUSDShippingCost;
+  const activeDutyRateForCalc =
+    shippingMethod === "OCEAN_FCL" && oceanResult?.isReady
+      ? oceanResult.resolvedInputs.dutyRatePct.value
+      : importTaxAllowanceRate;
+  const activeQtyForCalc =
+    shippingMethod === "OCEAN_FCL" && oceanResult?.isReady && oceanResult.breakdown
+      ? oceanResult.breakdown.importQuantity
+      : importQuantity;
+
   // 시나리오 결과 연산
   const extractScenarioMaps = () => {
     const conservative: Record<string, number> = {};
@@ -558,9 +628,9 @@ export function CalculatorTab({ activeSubTab, presets, scenarios, settings: init
       fbaFeeSource,
       overrides,
       detailedImportInfo: {
-        internationalFreight: totalUSDShippingCost, 
-        dutyRate: importTaxAllowanceRate, 
-        orderQuantity: importQuantity
+        internationalFreight: activeFreightForCalc, 
+        dutyRate: activeDutyRateForCalc, 
+        orderQuantity: activeQtyForCalc
       },
     };
 
@@ -580,6 +650,9 @@ export function CalculatorTab({ activeSubTab, presets, scenarios, settings: init
     fbaFeeSource,
     overrides,
     presetSettings,
+    activeFreightForCalc,
+    activeDutyRateForCalc,
+    activeQtyForCalc,
     totalUSDShippingCost,
     importTaxAllowanceRate,
     importQuantity
@@ -647,20 +720,25 @@ export function CalculatorTab({ activeSubTab, presets, scenarios, settings: init
       twodayErrorMessage: twodayError,
       exchangeRateSnapshot: appliedExchangeRate,
       exchangeRateUpdatedAt: exchangeRateDate,
-      totalShippingCostUsd: totalUSDShippingCost,
-      shippingCostPerUnit: calculatedShippingCostPerUnitUSD,
-      importTaxCostPercentage: importTaxAllowanceRate,
-      importTaxCostTotal: totalUSDTaxAllowance,
-      importTaxCostPerUnit: calculatedTaxCostPerUnitUSD,
-      totalProductCost: totalUSDProductCost,
-      totalLandedCost: calculatedTotalLandedCostUSD,
-      landedCostPerUnit: calculatedLandedCostPerUnit,
+      totalShippingCostUsd: activeSharedResult?.isReady && activeSharedResult.breakdown ? activeSharedResult.breakdown.totalLogisticsCostUsd : totalUSDShippingCost,
+      shippingCostPerUnit: activeSharedResult?.isReady && activeSharedResult.breakdown ? activeSharedResult.breakdown.logisticsPerUnitUsd : calculatedShippingCostPerUnitUSD,
+      importTaxCostPercentage: activeSharedResult?.isReady ? activeSharedResult.resolvedInputs.dutyRatePct.value : importTaxAllowanceRate,
+      importTaxCostTotal: activeSharedResult?.isReady && activeSharedResult.breakdown ? activeSharedResult.breakdown.estimatedDutyTotalUsd : totalUSDTaxAllowance,
+      importTaxCostPerUnit: activeSharedResult?.isReady && activeSharedResult.breakdown ? activeSharedResult.breakdown.dutyPerUnitUsd : calculatedTaxCostPerUnitUSD,
+      totalProductCost: activeSharedResult?.isReady && activeSharedResult.breakdown ? activeSharedResult.breakdown.totalProductCostUsd : totalUSDProductCost,
+      totalLandedCost: activeSharedResult?.isReady && activeSharedResult.breakdown ? activeSharedResult.breakdown.totalProductCostUsd + activeSharedResult.breakdown.totalImportCostUsd : calculatedTotalLandedCostUSD,
+      landedCostPerUnit: activeSharedResult?.isReady && activeSharedResult.breakdown ? activeSharedResult.breakdown.landedCostPerUnitUsd : calculatedLandedCostPerUnit,
+      shippingMethod,
+      containerType: shippingMethod === "OCEAN_FCL" ? oceanContainerType : null,
+      landedCostV1Snapshot: activeSharedResult || null,
+      settingsVersionUsed: globalImportSettings?.version ?? null,
       appliedScenarioSnapshot: extractScenarioMaps(),
       calculatedResults: presetCalcResult,
     });
 
     setSaving(false);
     if ("success" in res) {
+      setLastSavedCalcId(res.id);
       setShowSaveModal(false);
       onSaveSuccess({
         id: res.id,
@@ -1113,7 +1191,24 @@ export function CalculatorTab({ activeSubTab, presets, scenarios, settings: init
       {/* ----------------------------------------------------------------------- */}
       {activeSubTab === "landed_cost" && (
         <div className="space-y-6 animate-fadeIn">
-          
+          {globalImportSettings && (
+            <OceanFclSimulatorPanel
+              shippingMethod={shippingMethod}
+              onShippingMethodChange={setShippingMethod}
+              globalSettings={globalImportSettings}
+              selectedProduct={products.find((p) => p.id === selectedProductId) || null}
+              fobUnitCostUsd={brandCostUSD}
+              expressResult={expressV1Result}
+              expressQuoteSourceLabel={shippingCostEntryType === "manual" ? "Manual Quote" : "TwoDay API"}
+              expressQuoteDate={twodayLookupAt ? twodayLookupAt.slice(0, 10) : exchangeRateDate}
+              onOceanResultChange={handleOceanResultChange}
+              onRequestSaveModal={() => setShowSaveModal(true)}
+              lastSavedCalculationId={lastSavedCalcId}
+            />
+          )}
+
+          {shippingMethod === "EXPRESS_TWODAY" && (
+          <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             
             {/* A. Package Information */}
@@ -1556,6 +1651,8 @@ export function CalculatorTab({ activeSubTab, presets, scenarios, settings: init
                 </div>
               </div>
             </div>
+          )}
+          </div>
           )}
 
         </div>

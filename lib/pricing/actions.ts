@@ -542,6 +542,11 @@ export async function saveCalculation(data: {
   totalProductCost?: number;
   totalLandedCost?: number;
   landedCostPerUnit?: number;
+  // [KSN-LC-002] Ocean FCL & Reproducible V1 Snapshot
+  shippingMethod?: "OCEAN_FCL" | "EXPRESS_TWODAY";
+  containerType?: "20FT" | "40FT" | "40HQ" | null;
+  landedCostV1Snapshot?: any;
+  settingsVersionUsed?: number | null;
 }): Promise<{ error: string } | { success: string; id: string }> {
   const supabase = await createClient();
 
@@ -625,6 +630,11 @@ export async function saveCalculation(data: {
       total_product_cost: data.totalProductCost,
       total_landed_cost: data.totalLandedCost,
       landed_cost_per_unit: data.landedCostPerUnit,
+      // [KSN-LC-002] Ocean FCL & V1 Snapshot fields
+      shipping_method: data.shippingMethod || "EXPRESS_TWODAY",
+      container_type: data.containerType ?? null,
+      landed_cost_v1_snapshot: data.landedCostV1Snapshot ?? null,
+      settings_version_used: data.settingsVersionUsed ?? null,
     })
     .select("id")
     .single();
@@ -643,12 +653,20 @@ export async function getSavedCalculations() {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("pricing_calculations")
-    .select("id, name, mode, channel, created_at, status, supplier_unit_price, original_supplier_price, original_currency, calculated_results, products(name), preset_id")
+    .select("id, name, mode, channel, created_at, status, supplier_unit_price, original_supplier_price, original_currency, calculated_results, products(name), preset_id, product_id, shipping_method, container_type, import_quantity, landed_cost_per_unit, settings_version_used, landed_cost_v1_snapshot")
     .order("created_at", { ascending: false });
 
   if (error) {
-    console.error("Error fetching saved calculations:", error);
-    return [];
+    // Graceful fallback if migration 0207 columns are not yet applied
+    const { data: fallbackData, error: fallbackErr } = await supabase
+      .from("pricing_calculations")
+      .select("id, name, mode, channel, created_at, status, supplier_unit_price, original_supplier_price, original_currency, calculated_results, products(name), preset_id, product_id, import_quantity, landed_cost_per_unit")
+      .order("created_at", { ascending: false });
+    if (fallbackErr) {
+      console.error("Error fetching saved calculations:", fallbackErr);
+      return [];
+    }
+    return fallbackData || [];
   }
   return data;
 }
@@ -713,7 +731,7 @@ export async function getProductsList() {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("products")
-    .select("id, name, price_usd_fob, package_width, package_depth, package_height, package_weight, carton_pack_qty")
+    .select("id, name, letusto_sku, manufacture_sku, price_usd_fob, package_width, package_depth, package_height, package_weight, carton_pack_qty, carton_width, carton_depth, carton_height, carton_weight, trading_status, selection_status")
     .eq("status", "registered");
 
   if (error) {
