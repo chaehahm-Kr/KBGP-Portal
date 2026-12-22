@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useSearchParams } from "next/navigation";
 import { CalculatorTab } from "@/components/admin/pricing/calculator-tab";
 import { SavedCalculationsTab } from "@/components/admin/pricing/saved-calculations-tab";
 import { ScenarioSettingsTab } from "@/components/admin/pricing/scenario-settings-tab";
@@ -25,8 +26,24 @@ export function PricingProfitabilityClient({
   initialProducts,
   initialGlobalImportSettings,
 }: Props) {
+  const searchParams = useSearchParams();
+  const initialTabParam = searchParams?.get("tab");
+  const initialProductIdParam = searchParams?.get("productId") || null;
+
   // [개선 완료] Landed Cost & Cargo를 1차 대메뉴 탭으로 좌측 정렬 배치
-  const [activeTab, setActiveTab] = useState<"calculator" | "landed_cost" | "saved" | "settings">("calculator");
+  const [activeTab, setActiveTab] = useState<"calculator" | "landed_cost" | "saved" | "settings">(
+    initialTabParam === "landed_cost" || initialTabParam === "saved" || initialTabParam === "settings"
+      ? initialTabParam
+      : initialProductIdParam
+      ? "landed_cost"
+      : "calculator"
+  );
+
+  useEffect(() => {
+    if (initialTabParam === "landed_cost" || initialTabParam === "calculator" || initialTabParam === "saved" || initialTabParam === "settings") {
+      setActiveTab(initialTabParam);
+    }
+  }, [initialTabParam]);
   
   const [presets, setPresets] = useState(initialPresets);
   const [savedCalcs, setSavedCalcs] = useState(initialSavedCalculations);
@@ -104,6 +121,7 @@ export function PricingProfitabilityClient({
             products={initialProducts}
             globalImportSettings={globalImportSettings}
             onRefreshGlobalImportSettings={handleRefreshGlobalImportSettings}
+            initialProductIdFromUrl={initialProductIdParam}
             initialFormToLoad={calculatorFormToLoad}
             onSaveSuccess={(newCalc) => {
               setSavedCalcs([newCalc, ...savedCalcs]);
