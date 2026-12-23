@@ -160,9 +160,9 @@ describe("KSN-LC-002-R2 Trading Cost Confirmation, History, Overview & Completen
       upc: "123456789012",
       hasImages: true,
     });
-    const missingKeys = evalRes.missingFields.map((f) => f.key);
-    expect(missingKeys).not.toContain("item_spec");
-    expect(missingKeys).not.toContain("package_spec");
-    expect(missingKeys).not.toContain("carton_spec");
+    const missingJoined = evalRes.missingFields.join(" ");
+    expect(missingJoined).not.toContain("단품 규격");
+    expect(missingJoined).not.toContain("패키지 규격");
+    expect(missingJoined).not.toContain("카톤 규격");
   });
 });
