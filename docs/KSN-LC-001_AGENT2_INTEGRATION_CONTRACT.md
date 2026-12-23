@@ -1,9 +1,9 @@
 # KSN-LANDED-COST-V1 — Shared Technical Integration Contract (Agent 1 → Agent 2)
 
-- **Contract Version**: `1.0.0` (`LANDED_COST_CONTRACT_VERSION`)
-- **Producer**: Agent 1 (`KSN-LC-001` — Shared Engine, Scenario Settings, Logistics Validation & Product Catalog)
+- **Contract Version**: `1.1.0` (`LANDED_COST_CONTRACT_VERSION` — updated in `KSN-LC-001-R1`)
+- **Producer**: Agent 1 (`KSN-LC-001` / `KSN-LC-001-R1` — Shared Engine, Scenario Settings, Logistics Validation & Product Catalog)
 - **Consumer**: Agent 2 (`KSN-LC-002` — Pricing Simulator & Trading Products Integration + Final Integrated Release)
-- **Branch**: `task/ksn-lc-001-landed-cost-foundation`
+- **Latest Branch**: `task/ksn-lc-001-r1-catalog-estimate-capacity` (based on `23d299b`)
 
 ---
 
@@ -79,3 +79,17 @@ Non-blocking (`severity: "WARNING"`):
 - **Migration Owned by Agent 1**: `supabase/migrations/0206_ksn_landed_cost_v1_foundation.sql`
   - Tables: `landed_cost_import_settings`, `landed_cost_import_settings_history`, `product_landed_cost_estimates`
   - Agent 2 MUST NOT duplicate `0206` or modify these 3 tables without coordinating with Agent 1. If Agent 2 needs additional columns on `pricing_calculations` or `products`, use `0207_...sql`.
+
+---
+
+## 8. Contract v1.1.0 Additions (`KSN-LC-001-R1` — Backward Compatible)
+- **`ContainerCapacityResult`**:
+  - `isProvisional: boolean` — `true` when volume-only capacity is computed despite unconfigured `maxPayloadKg` OR missing/inconsistent carton/package weight (`CARTON_WEIGHT_LESS_THAN_PACKAGES`, `MISSING_CARTON_WEIGHT`, etc.).
+  - `capacityStatus: "VERIFIED" | "PROVISIONAL_VOLUME_ONLY" | "UNAVAILABLE"`
+  - `provisionalReason: string | null`
+  - `limitingFactor` adds `"VOLUME_ONLY_WEIGHT_INVALID"`.
+- **`LandedCostCalculationResult`**:
+  - `isProvisional: boolean`
+  - `eligibleForOperationalConfirmation: boolean` — `true` **ONLY** when `isReady === true` AND `!isProvisional` (Agent 2 can check `eligibleForOperationalConfirmation` as an extra operational confirmation guard; existing `if (!calc.isReady || !calc.breakdown)` already blocks weight-inconsistent products like CABW-001!).
+  - `provisionalBreakdown`: populated for Catalog planning preview ONLY when volume, FOB, and freight are valid while carton/package weight has an error; always `null` when `isReady === true` or when volume/FOB/freight are invalid.
+- **No DB Migration Required for R1**: Reuses existing `0206` / `0207` schema without changes.

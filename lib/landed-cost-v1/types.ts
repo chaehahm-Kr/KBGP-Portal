@@ -4,7 +4,7 @@
  * Contract Version: 1.0.0
  */
 
-export const LANDED_COST_CONTRACT_VERSION = "1.0.0" as const;
+export const LANDED_COST_CONTRACT_VERSION = "1.1.0" as const;
 
 export type ShippingMethodId = "OCEAN_FCL" | "EXPRESS_TWODAY";
 export type ContainerType = "20FT" | "40FT" | "40HQ";
@@ -134,10 +134,20 @@ export type CapacityLimitingFactor =
   | "WEIGHT"
   | "EQUAL"
   | "VOLUME_ONLY_PAYLOAD_UNCONFIGURED"
+  | "VOLUME_ONLY_WEIGHT_INVALID"
   | "NONE";
+
+export type CapacityVerificationStatus =
+  | "VERIFIED"
+  | "PROVISIONAL_VOLUME_ONLY"
+  | "UNAVAILABLE";
 
 export interface ContainerCapacityResult {
   isValid: boolean;
+  /** True when volume-only capacity is computed despite missing/inconsistent weight or unconfigured payload. */
+  isProvisional: boolean;
+  capacityStatus: CapacityVerificationStatus;
+  provisionalReason: string | null;
   containerType: ContainerType;
   derivedCartonCbm: number | null;
   storedCartonCbm: number | null;
@@ -204,6 +214,11 @@ export interface LandedCostCalculationResult {
   shippingMethod: ShippingMethodId;
   currency: "USD";
   isReady: boolean;
+  /** True when estimate relies on provisional volume-only capacity (weight missing/inconsistent or payload unconfigured). */
+  isProvisional: boolean;
+  /** True ONLY when calculation is ready AND free of blocking logistics/weight errors (required for Trading operational confirmation). */
+  eligibleForOperationalConfirmation: boolean;
+  provisionalReason: string | null;
   calculatedAt: string;
   settingsVersion: number;
   dutyEstimationBasis: DutyEstimationBasis;
@@ -227,6 +242,28 @@ export interface LandedCostCalculationResult {
 
   /** Authoritative monetary breakdown (null when isReady === false) */
   breakdown: {
+    importQuantity: number;
+    fobUnitCostUsd: number;
+    totalProductCostUsd: number;
+    estimatedCustomsValueUsd: number;
+    totalLogisticsCostUsd: number;
+    estimatedDutyTotalUsd: number;
+    otherImportCostTotalUsd: number;
+    totalImportCostUsd: number;
+    logisticsPerUnitUsd: number;
+    dutyPerUnitUsd: number;
+    otherImportCostPerUnitUsd: number;
+    importCostPerUnitUsd: number;
+    landedCostPerUnitUsd: number;
+  } | null;
+
+  /**
+   * Provisional volume-only monetary breakdown for Catalog planning preview when weight is missing/inconsistent
+   * (e.g., CABW-001) while volume, FOB, and freight are valid.
+   * Always null when isReady === true (use breakdown) or when volume/FOB/freight are invalid.
+   * NEVER eligible for Trading operational confirmation.
+   */
+  provisionalBreakdown: {
     importQuantity: number;
     fobUnitCostUsd: number;
     totalProductCostUsd: number;

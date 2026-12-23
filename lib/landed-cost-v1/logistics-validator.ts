@@ -264,9 +264,38 @@ export function calculateContainerCapacity(
       ? availableCargoCbm * (loadingEfficiencyPct / 100)
       : 0;
 
-  if (issues.some((i) => i.severity === "ERROR") || !baseValidation.derivedCartonCbm || !isPositiveFinite(logistics.cartonWeightKg) || !isPositiveFinite(logistics.cartonPackQty)) {
+  // Volume-critical errors strictly prevent inventing capacity
+  const VOLUME_BLOCKING_CODES = new Set([
+    "MISSING_CARTON_PACK_QTY",
+    "INVALID_CARTON_PACK_QTY",
+    "MISSING_CARTON_DIMENSIONS",
+    "INVALID_CARTON_DIMENSIONS",
+    "IMPOSSIBLE_CARTON_FIT",
+    "INVALID_CONTAINER_CBM",
+    "INVALID_LOADING_EFFICIENCY",
+  ]);
+  const WEIGHT_ERROR_CODES = new Set([
+    "MISSING_CARTON_WEIGHT",
+    "INVALID_CARTON_WEIGHT",
+    "CARTON_WEIGHT_LESS_THAN_PACKAGES",
+    "INVALID_PACKAGE_WEIGHT",
+    "INVALID_MAX_PAYLOAD",
+  ]);
+
+  const hasVolumeError = issues.some((i) => i.severity === "ERROR" && VOLUME_BLOCKING_CODES.has(i.code));
+  const hasWeightError = issues.some((i) => i.severity === "ERROR" && WEIGHT_ERROR_CODES.has(i.code));
+
+  if (
+    hasVolumeError ||
+    !baseValidation.derivedCartonCbm ||
+    !isPositiveFinite(logistics.cartonPackQty) ||
+    effectiveCargoCbm <= 0
+  ) {
     return {
       isValid: false,
+      isProvisional: false,
+      capacityStatus: "UNAVAILABLE",
+      provisionalReason: null,
       containerType: containerConfig.containerType,
       derivedCartonCbm: baseValidation.derivedCartonCbm,
       storedCartonCbm: logistics.storedCartonCbm ?? null,
@@ -292,8 +321,20 @@ export function calculateContainerCapacity(
   let weightLimitedCartons: number | null = null;
   let estimatedCartons: number;
   let limitingFactor: CapacityLimitingFactor;
+  let isProvisional = false;
+  let provisionalReason: string | null = null;
 
-  if (isPositiveFinite(containerConfig.maxPayloadKg)) {
+  if (hasWeightError) {
+    // Provisional volume-only estimate: volume is valid, but carton/package weight is missing or inconsistent.
+    // Never labeled as verified capacity and blocks Trading operational confirmation.
+    estimatedCartons = volumeLimitedCartons;
+    limitingFactor = "VOLUME_ONLY_WEIGHT_INVALID";
+    isProvisional = true;
+    const weightIssue = issues.find((i) => i.severity === "ERROR" && WEIGHT_ERROR_CODES.has(i.code));
+    provisionalReason =
+      weightIssue?.message ||
+      "카톤/패키지 중량 데이터가 누락되거나 불일치하여 용적(CBM) 기준 임시 추정치로 산출되었습니다.";
+  } else if (isPositiveFinite(containerConfig.maxPayloadKg) && isPositiveFinite(logistics.cartonWeightKg)) {
     weightLimitedCartons = Math.floor(containerConfig.maxPayloadKg / logistics.cartonWeightKg + 1e-9);
     estimatedCartons = Math.min(volumeLimitedCartons, weightLimitedCartons);
     if (volumeLimitedCartons < weightLimitedCartons) {
@@ -306,6 +347,8 @@ export function calculateContainerCapacity(
   } else {
     estimatedCartons = volumeLimitedCartons;
     limitingFactor = "VOLUME_ONLY_PAYLOAD_UNCONFIGURED";
+    isProvisional = true;
+    provisionalReason = `${containerConfig.containerType} 최대 적재 중량(Max Payload kg)이 미설정되어 용적(CBM) 기준 임시 추정치로 산출되었습니다.`;
     issues.push({
       code: "CONTAINER_MAX_PAYLOAD_NOT_CONFIGURED",
       severity: "WARNING",
@@ -326,18 +369,27 @@ export function calculateContainerCapacity(
   }
 
   const estimatedUnits = estimatedCartons * logistics.cartonPackQty;
-  const estimatedTotalWeightKg = roundTo(estimatedCartons * logistics.cartonWeightKg, 2);
+  const estimatedTotalWeightKg =
+    !hasWeightError && isPositiveFinite(logistics.cartonWeightKg)
+      ? roundTo(estimatedCartons * logistics.cartonWeightKg, 2)
+      : null;
   const estimatedTotalCbm = roundTo(estimatedCartons * baseValidation.derivedCartonCbm, 3);
+  const hasAnyError = issues.some((i) => i.severity === "ERROR");
 
   return {
-    isValid: !issues.some((i) => i.severity === "ERROR"),
+    isValid: !hasAnyError,
+    isProvisional,
+    capacityStatus: estimatedCartons <= 0 ? "UNAVAILABLE" : isProvisional ? "PROVISIONAL_VOLUME_ONLY" : "VERIFIED",
+    provisionalReason,
     containerType: containerConfig.containerType,
     derivedCartonCbm: roundTo(baseValidation.derivedCartonCbm, 6),
     storedCartonCbm: logistics.storedCartonCbm ?? null,
     combinedPackageWeightKg: baseValidation.combinedPackageWeightKg
       ? roundTo(baseValidation.combinedPackageWeightKg, 3)
       : null,
-    registeredCartonWeightKg: roundTo(logistics.cartonWeightKg, 3),
+    registeredCartonWeightKg: isPositiveFinite(logistics.cartonWeightKg)
+      ? roundTo(logistics.cartonWeightKg, 3)
+      : null,
     availableCargoCbm,
     loadingEfficiencyPct,
     effectiveCargoCbm: roundTo(effectiveCargoCbm, 4),

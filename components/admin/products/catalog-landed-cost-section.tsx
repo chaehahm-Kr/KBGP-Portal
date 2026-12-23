@@ -238,6 +238,12 @@ export function CatalogLandedCostSection({
     savedRecord?.inputsFingerprint && savedRecord.inputsFingerprint !== currentFingerprint
   );
 
+  // Effective breakdown: Verified/ready breakdown OR provisional volume-only breakdown for Catalog planning preview
+  const activeBreakdown = calcResult.breakdown ?? calcResult.provisionalBreakdown;
+  const isProvisionalPreview = Boolean(
+    calcResult.isProvisional && (calcResult.provisionalBreakdown !== null || calcResult.breakdown !== null)
+  );
+
   // Effective Catalog Estimated Landed Cost
   const manualNum = parseOptNum(manualCostInput);
   const effectiveEstimatedLandedCostUsd: number | null =
@@ -245,8 +251,8 @@ export function CatalogLandedCostSection({
       ? manualNum && manualNum > 0
         ? manualNum
         : null
-      : calcResult.isReady
-      ? calcResult.breakdown!.landedCostPerUnitUsd
+      : activeBreakdown
+      ? activeBreakdown.landedCostPerUnitUsd
       : null;
 
   // Section 3: Target Margins & Recommended Pricing
@@ -276,12 +282,12 @@ export function CatalogLandedCostSection({
       letustoTargetMarginPct: resolvedMargins.letustoTargetMarginPct.value,
       retailerTargetMarginPct: resolvedMargins.retailerTargetMarginPct.value,
       dutyRatePct: calcResult.resolvedInputs.dutyRatePct.value,
-      logisticsPerUnitUsd: calcResult.breakdown?.logisticsPerUnitUsd ?? 0,
-      otherImportCostPerUnitUsd: calcResult.breakdown?.otherImportCostPerUnitUsd ?? 0,
+      logisticsPerUnitUsd: activeBreakdown?.logisticsPerUnitUsd ?? 0,
+      otherImportCostPerUnitUsd: activeBreakdown?.otherImportCostPerUnitUsd ?? 0,
       currentFobUsd: fobUnitCostUsd,
       dutyEstimationBasis: settings.dutyEstimationBasis,
     });
-  }, [targetSrpInput, resolvedMargins, calcResult, fobUnitCostUsd, settings.dutyEstimationBasis]);
+  }, [targetSrpInput, resolvedMargins, calcResult, activeBreakdown, fobUnitCostUsd, settings.dutyEstimationBasis]);
 
   const handleSaveEstimate = async () => {
     setSaving(true);
@@ -423,8 +429,8 @@ export function CatalogLandedCostSection({
             </div>
           )}
 
-          {/* Product Data Snapshot Used */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 text-[11px] p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
+          {/* Product Data Snapshot Used — Separating Max Capacity from Planned Import Quantity */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-[11px] p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
             <div>
               <span className="text-zinc-400 block">FOB Unit Price</span>
               <strong className="text-zinc-900 dark:text-white font-mono">
@@ -432,40 +438,101 @@ export function CatalogLandedCostSection({
               </strong>
             </div>
             <div>
-              <span className="text-zinc-400 block">Carton Pack Qty</span>
-              <strong className="text-zinc-900 dark:text-white font-mono">
-                {logistics.cartonPackQty ?? "Missing"} pcs
-              </strong>
-            </div>
-            <div>
-              <span className="text-zinc-400 block">Carton CBM (Derived)</span>
+              <span className="text-zinc-400 block">Carton Spec (CBM / Wt)</span>
               <strong className="text-zinc-900 dark:text-white font-mono">
                 {calcResult.capacity?.derivedCartonCbm
-                  ? `${calcResult.capacity.derivedCartonCbm.toFixed(4)} CBM`
-                  : "Missing"}
+                  ? `${calcResult.capacity.derivedCartonCbm.toFixed(5)} CBM`
+                  : "Missing"}{" "}
+                / {logistics.cartonWeightKg ?? "—"}kg
               </strong>
+              <span className="text-[10px] text-zinc-400 block">
+                {logistics.cartonPackQty ?? "—"} pcs/ctn
+              </span>
             </div>
             <div>
-              <span className="text-zinc-400 block">Carton Gross Weight</span>
+              <span className="text-zinc-400 block">Effective Container Freight</span>
               <strong className="text-zinc-900 dark:text-white font-mono">
-                {logistics.cartonWeightKg ?? "Missing"} kg
+                {calcResult.resolvedInputs.logisticsCostPerContainerUsd?.value != null
+                  ? `$${calcResult.resolvedInputs.logisticsCostPerContainerUsd.value.toLocaleString()}`
+                  : "Not Configured"}
               </strong>
+              <div className="mt-0.5 flex items-center gap-1 flex-wrap">
+                {calcResult.resolvedInputs.logisticsCostPerContainerUsd && (
+                  <SourceBadge source={calcResult.resolvedInputs.logisticsCostPerContainerUsd.source} />
+                )}
+                {calcResult.resolvedInputs.logisticsCostPerContainerUsd?.source === "PRODUCT_OVERRIDE" &&
+                  settings.containers[(ovContainerType as ContainerType) || settings.defaultContainerType]
+                    ?.totalLogisticsCostUsd === null && (
+                    <span className="text-[9px] text-zinc-400">
+                      (Global {(ovContainerType as ContainerType) || settings.defaultContainerType}: Not Configured)
+                    </span>
+                  )}
+              </div>
             </div>
             <div>
-              <span className="text-zinc-400 block">Selected Container</span>
-              <strong className="text-zinc-900 dark:text-white font-mono">
-                {calcResult.resolvedInputs.containerType?.value || settings.defaultContainerType}
-              </strong>
+              <span className="text-zinc-400 block">
+                Max Capacity ({calcResult.resolvedInputs.containerType?.value || settings.defaultContainerType})
+              </span>
+              {calcResult.capacity?.estimatedUnits ? (
+                <>
+                  <strong className="text-zinc-900 dark:text-white font-mono">
+                    {calcResult.capacity.estimatedUnits.toLocaleString()} pcs
+                  </strong>
+                  <span className="text-[10px] text-zinc-500 block">
+                    {calcResult.capacity.estimatedCartons?.toLocaleString()} ctns ·{" "}
+                    {calcResult.capacity.isProvisional ? (
+                      <span className="text-amber-700 dark:text-amber-300 font-semibold">
+                        Provisional ({calcResult.capacity.limitingFactor})
+                      </span>
+                    ) : (
+                      <span>Verified ({calcResult.capacity.limitingFactor})</span>
+                    )}
+                  </span>
+                </>
+              ) : (
+                <strong className="text-red-600 dark:text-red-400 font-mono">Unavailable</strong>
+              )}
             </div>
             <div>
-              <span className="text-zinc-400 block">Max Import Qty / Limit</span>
+              <span className="text-zinc-400 block">Planned Import Qty</span>
               <strong className="text-zinc-900 dark:text-white font-mono">
-                {calcResult.capacity?.estimatedUnits
-                  ? `${calcResult.capacity.estimatedUnits.toLocaleString()} (${calcResult.capacity.limitingFactor})`
+                {calcResult.resolvedInputs.importQuantity.value !== null
+                  ? `${calcResult.resolvedInputs.importQuantity.value.toLocaleString()} pcs`
                   : "Unavailable"}
               </strong>
+              <span className="text-[10px] text-zinc-400 block">
+                {calcResult.resolvedInputs.importQuantity.source === "PRODUCT_OVERRIDE"
+                  ? "Manual Override"
+                  : "Auto Max Capacity"}
+              </span>
+            </div>
+            <div>
+              <span className="text-zinc-400 block">Operational Eligibility</span>
+              {calcResult.eligibleForOperationalConfirmation ? (
+                <strong className="text-emerald-700 dark:text-emerald-400">Verified Ready</strong>
+              ) : isProvisionalPreview ? (
+                <strong className="text-amber-700 dark:text-amber-300">Provisional Only (Blocked)</strong>
+              ) : (
+                <strong className="text-red-600 dark:text-red-400">Blocked</strong>
+              )}
             </div>
           </div>
+
+          {/* Provisional Volume-Only Preview Banner (KSN-LC-001-R1) */}
+          {isProvisionalPreview && activeBreakdown && (
+            <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+              <div className="font-bold flex items-center gap-2 flex-wrap">
+                <span>⚠️ Provisional Volume-Only Estimate (임시 용적 기준 추정치)</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-200/80 dark:bg-amber-900 text-amber-900 dark:text-amber-100 font-mono">
+                  Not Verified Capacity · Operational Confirmation Blocked
+                </span>
+              </div>
+              <p className="text-[11px]">
+                {calcResult.provisionalReason ||
+                  "중량/적재하중 정보가 미설정되거나 불일치하여 용적(CBM) 기준 임시 추정치를 표시합니다. Trading 운영 원가 확정은 물류 데이터 검증 완료 후 가능합니다."}
+              </p>
+            </div>
+          )}
 
           {/* Blocking Errors & Remediation Links */}
           {blockingIssues.length > 0 && (
@@ -572,8 +639,19 @@ export function CatalogLandedCostSection({
 
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="font-semibold text-zinc-700 dark:text-zinc-300">Import Qty</label>
-                <SourceBadge source={calcResult.resolvedInputs.importQuantity.source} />
+                <label className="font-semibold text-zinc-700 dark:text-zinc-300">Planned Qty</label>
+                {ovImportQty.trim() !== "" ? (
+                  <button
+                    type="button"
+                    onClick={() => setOvImportQty("")}
+                    className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    title="자동 최대 적재 수량으로 초기화"
+                  >
+                    ↺ Auto Max
+                  </button>
+                ) : (
+                  <SourceBadge source={calcResult.resolvedInputs.importQuantity.source} />
+                )}
               </div>
               <input
                 type="number"
@@ -624,17 +702,17 @@ export function CatalogLandedCostSection({
             </div>
           </div>
 
-          {/* Cost Breakdown Cards */}
+          {/* Cost Breakdown Cards (Verified or Provisional Volume-Only Preview) */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             {[
-              { label: "FOB / Unit", val: calcResult.breakdown?.fobUnitCostUsd },
-              { label: "Logistics / Unit", val: calcResult.breakdown?.logisticsPerUnitUsd },
-              { label: "Estimated Duty / Unit", val: calcResult.breakdown?.dutyPerUnitUsd },
-              { label: "Other Import / Unit", val: calcResult.breakdown?.otherImportCostPerUnitUsd },
-              { label: "Total Import / Unit", val: calcResult.breakdown?.importCostPerUnitUsd },
+              { label: "FOB / Unit", val: activeBreakdown?.fobUnitCostUsd },
+              { label: "Logistics / Unit", val: activeBreakdown?.logisticsPerUnitUsd },
+              { label: "Estimated Duty / Unit", val: activeBreakdown?.dutyPerUnitUsd },
+              { label: "Other Import / Unit", val: activeBreakdown?.otherImportCostPerUnitUsd },
+              { label: "Total Import / Unit", val: activeBreakdown?.importCostPerUnitUsd },
               {
-                label: "Calculated Landed / Unit",
-                val: calcResult.breakdown?.landedCostPerUnitUsd,
+                label: isProvisionalPreview ? "Provisional Landed / Unit" : "Calculated Landed / Unit",
+                val: activeBreakdown?.landedCostPerUnitUsd,
                 highlight: true,
               },
             ].map((item) => (
@@ -712,7 +790,7 @@ export function CatalogLandedCostSection({
                 className="rounded border-zinc-300"
               />
               <span>
-                저장 시 Catalog Curation Base Landed Costにも 반영 (Trading 확정 운영 원가는 절대 변경되지 않음)
+                저장 시 Catalog Curation Base Landed Cost에도 반영 (Trading 확정 운영 원가는 절대 변경되지 않음)
               </span>
             </label>
             <button

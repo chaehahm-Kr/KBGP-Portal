@@ -3258,7 +3258,7 @@ export function ProductOverrideTabs({
                     {crossFieldErrors.length > 0 && (
                       <div className="p-3.5 rounded-lg border border-red-300 dark:border-red-900 bg-red-50/80 dark:bg-red-950/30 text-xs text-red-800 dark:text-red-200 space-y-1">
                         <div className="font-bold text-red-900 dark:text-red-100">
-                          🚨 물류 데이터 교차 검증 오류 (자동 Landed Cost 산출 차단)
+                          🚨 물류 데이터 교차 검증 오류 (Trading 운영 원가 확정 차단 · Catalog 용적 기준 임시 추정만 허용)
                         </div>
                         {crossFieldErrors.map((err, i) => (
                           <p key={i} className="text-[11px] leading-relaxed">
