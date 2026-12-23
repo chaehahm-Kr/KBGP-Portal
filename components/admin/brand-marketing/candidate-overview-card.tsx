@@ -6,7 +6,7 @@ import {
   normalizeAndValidateWebsiteUrl,
   validateBusinessRegistrationNumber,
   validateContactEmail,
-  type IncomingWebsiteInput,
+  type ExplicitWebsiteOperationsInput,
   type SourcingWebsiteLabel,
 } from "@/lib/brand-sourcing/candidate-overview-edit";
 
@@ -98,6 +98,8 @@ export function CandidateOverviewCard({
   const [descKr, setDescKr] = useState("");
   const [descEn, setDescEn] = useState("");
   const [websites, setWebsites] = useState<EditableWebsiteRow[]>([]);
+  const [initialWebsitesSnapshot, setInitialWebsitesSnapshot] = useState<EditableWebsiteRow[]>([]);
+  const [explicitDeletedWebsiteIds, setExplicitDeletedWebsiteIds] = useState<string[]>([]);
 
   // Primary contact quick edit fields
   const [editPrimaryContact, setEditPrimaryContact] = useState(false);
@@ -125,7 +127,10 @@ export function CandidateOverviewCard({
     setCompanyPhone(candidate?.company_phone || "");
     setDescKr(candidate?.description_kr || "");
     setDescEn(candidate?.description_en || "");
-    setWebsites(buildWebsiteRows(candidate));
+    const initialRows = buildWebsiteRows(candidate);
+    setWebsites(initialRows);
+    setInitialWebsitesSnapshot(initialRows);
+    setExplicitDeletedWebsiteIds([]);
 
     setEditPrimaryContact(false);
     setPcName(primaryContact?.name || "");
@@ -249,6 +254,12 @@ export function CandidateOverviewCard({
 
   const handleRemoveWebsite = (localKey: string) => {
     setWebsites((prev) => {
+      const target = prev.find((w) => w.localKey === localKey);
+      if (target?.id) {
+        setExplicitDeletedWebsiteIds((delPrev) =>
+          delPrev.includes(target.id!) ? delPrev : [...delPrev, target.id!]
+        );
+      }
       const remaining = prev.filter((w) => w.localKey !== localKey);
       if (remaining.length > 0 && !remaining.some((w) => w.isPrimary)) {
         remaining[0] = { ...remaining[0], isPrimary: true };
@@ -274,21 +285,86 @@ export function CandidateOverviewCard({
       return;
     }
 
-    const preparedWebsites: IncomingWebsiteInput[] = [];
+    // Build EXPLICIT website delta operations only:
+    // - Unchanged legacy websites are NEVER submitted or re-validated during unrelated edits.
+    // - Deletions are ONLY included when the user explicitly clicked Remove on that website ID.
+    const origById = new Map(
+      initialWebsitesSnapshot.filter((w) => Boolean(w.id)).map((w) => [w.id!, w])
+    );
+
+    const updateRows: NonNullable<ExplicitWebsiteOperationsInput["updateRows"]> = [];
+    const insertRows: NonNullable<ExplicitWebsiteOperationsInput["insertRows"]> = [];
+    let primaryWebsiteId: string | null = null;
+    let primaryInsertIndex: number | null = null;
+    let primaryChanged = false;
+
+    const origPrimaryId = initialWebsitesSnapshot.find((w) => w.isPrimary)?.id || null;
+
     for (const row of websites) {
-      const urlCheck = normalizeAndValidateWebsiteUrl(row.url);
-      if (!urlCheck.valid) {
-        setErrorMsg(urlCheck.error);
-        return;
+      if (row.id && origById.has(row.id)) {
+        const orig = origById.get(row.id)!;
+        const urlOrLabelChanged = row.url.trim() !== orig.url.trim() || row.label !== orig.label;
+        const rowPrimaryChanged = Boolean(row.isPrimary) !== Boolean(orig.isPrimary);
+
+        if (row.isPrimary) {
+          primaryWebsiteId = row.id;
+          if (origPrimaryId !== row.id) primaryChanged = true;
+        }
+
+        if (urlOrLabelChanged) {
+          const urlCheck = normalizeAndValidateWebsiteUrl(row.url);
+          if (!urlCheck.valid) {
+            setErrorMsg(urlCheck.error);
+            return;
+          }
+          updateRows.push({
+            id: row.id,
+            url: urlCheck.normalizedUrl,
+            label: row.label,
+            isPrimary: row.isPrimary,
+          });
+        } else if (rowPrimaryChanged) {
+          primaryChanged = true;
+        }
+      } else {
+        const urlCheck = normalizeAndValidateWebsiteUrl(row.url);
+        if (!urlCheck.valid) {
+          setErrorMsg(urlCheck.error);
+          return;
+        }
+        const nextInsertIdx = insertRows.length;
+        insertRows.push({
+          url: urlCheck.normalizedUrl,
+          label: row.label,
+          isPrimary: row.isPrimary,
+          source: row.source || "MANUAL",
+        });
+        if (row.isPrimary) {
+          primaryInsertIndex = nextInsertIdx;
+          primaryWebsiteId = null;
+          primaryChanged = true;
+        }
       }
-      preparedWebsites.push({
-        id: row.id || null,
-        url: urlCheck.normalizedUrl,
-        label: row.label,
-        isPrimary: row.isPrimary,
-        source: row.source || "MANUAL",
-      });
     }
+
+    const hasWebsiteChanges =
+      explicitDeletedWebsiteIds.length > 0 ||
+      updateRows.length > 0 ||
+      insertRows.length > 0 ||
+      primaryChanged;
+
+    const websiteOps: ExplicitWebsiteOperationsInput | undefined = hasWebsiteChanges
+      ? {
+          expectedWebsiteIds: initialWebsitesSnapshot
+            .map((w) => w.id)
+            .filter((id): id is string => Boolean(id)),
+          deleteIds: explicitDeletedWebsiteIds,
+          updateRows,
+          insertRows,
+          primaryWebsiteId,
+          primaryInsertIndex,
+        }
+      : undefined;
 
     let primaryContactPayload:
       | {
@@ -298,6 +374,8 @@ export function CandidateOverviewCard({
           jobTitle?: string | null;
           email: string;
           phone?: string | null;
+          expectedContactId?: string | null;
+          expectedContactUpdatedAt?: string | null;
         }
       | undefined = undefined;
 
@@ -314,6 +392,8 @@ export function CandidateOverviewCard({
         department: pcDepartment.trim() || null,
         email: emailCheck.normalized,
         phone: pcPhone.trim() || null,
+        expectedContactId: primaryContact?.id || null,
+        expectedContactUpdatedAt: primaryContact?.updated_at || null,
       };
     }
 
@@ -328,7 +408,7 @@ export function CandidateOverviewCard({
         companyPhone: companyPhone.trim() || null,
         descriptionKr: descKr.trim() || null,
         descriptionEn: descEn.trim() || null,
-        websites: preparedWebsites,
+        ...(websiteOps ? { websiteOps } : {}),
         ...(primaryContactPayload ? { primaryContact: primaryContactPayload } : {}),
         expectedUpdatedAt: candidate?.updated_at || null,
       });

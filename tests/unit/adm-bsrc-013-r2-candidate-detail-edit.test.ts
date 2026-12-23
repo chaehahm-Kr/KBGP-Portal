@@ -3,6 +3,7 @@ import {
   normalizeAndValidateWebsiteUrl,
   planPrimaryContactUpdate,
   planWebsiteDiff,
+  validateAndNormalizeWebsiteOps,
   validateBusinessRegistrationNumber,
   validateContactEmail,
 } from "@/lib/brand-sourcing/candidate-overview-edit";
@@ -24,186 +25,51 @@ vi.mock("next/cache", () => ({
 
 import { updateSourcingCompanyOverviewAction } from "@/lib/brand-sourcing/actions";
 
-function createMockSupabase(initialState: {
+function createRpcMockSupabase(opts: {
   company: Record<string, any>;
-  websites: Array<Record<string, any>>;
-  contacts: Array<Record<string, any>>;
-  brands?: Array<Record<string, any>>;
-  failOnTable?: string;
+  rpcError?: { message: string; code?: string } | null;
 }) {
-  const state = {
-    company: { ...initialState.company },
-    websites: initialState.websites.map((w) => ({ ...w })),
-    contacts: initialState.contacts.map((c) => ({ ...c })),
-    brands: (initialState.brands || []).map((b) => ({ ...b })),
-    websiteUpdates: [] as any[],
-    websiteInserts: [] as any[],
-    websiteDeletes: [] as string[],
-    contactUpdates: [] as any[],
-    contactInserts: [] as any[],
-    brandTouched: false,
-  };
+  const rpcCalls: Array<{ fn: string; args: Record<string, any> }> = [];
 
   const client: any = {
-    from(table: string) {
-      let op: "select" | "update" | "insert" | "delete" = "select";
-      let payload: any = null;
-      const eqFilters: Record<string, any> = {};
-      let inFilter: { col: string; vals: any[] } | null = null;
-
-      const exec = async () => {
-        if (initialState.failOnTable === table && op !== "select") {
-          return { data: null, error: { message: `Simulated ${table} write failure` } };
-        }
-
-        if (table === "sourcing_companies") {
-          if (op === "select") {
-            if (eqFilters.id && eqFilters.id !== state.company.id) {
-              return { data: null, error: null };
-            }
-            return {
-              data: {
-                ...state.company,
-                sourcing_brands: state.brands,
-                sourcing_contacts: state.contacts,
-                sourcing_websites: state.websites,
-                sourcing_sources: [],
-              },
-              error: null,
-            };
-          }
-          if (op === "update") {
-            if (eqFilters.id !== state.company.id) {
-              return { data: [], error: null };
-            }
-            if (eqFilters.updated_at && eqFilters.updated_at !== state.company.updated_at) {
-              return { data: [], error: null };
-            }
-            state.company = { ...state.company, ...payload };
-            return {
-              data: [{ id: state.company.id, updated_at: state.company.updated_at }],
-              error: null,
-            };
-          }
-        }
-
-        if (table === "sourcing_websites") {
-          if (op === "select") {
-            return {
-              data: state.websites.filter((w) => !eqFilters.company_id || w.company_id === eqFilters.company_id),
-              error: null,
-            };
-          }
-          if (op === "update") {
-            state.websiteUpdates.push({ id: eqFilters.id, payload });
-            state.websites = state.websites.map((w) =>
-              w.id === eqFilters.id && w.company_id === eqFilters.company_id
-                ? { ...w, ...payload }
-                : w
-            );
-            return { data: null, error: null };
-          }
-          if (op === "insert") {
-            const rows = (Array.isArray(payload) ? payload : [payload]).map((r, i) => ({
-              id: `ws-new-${Date.now()}-${i}`,
-              created_at: new Date().toISOString(),
-              ...r,
-            }));
-            state.websiteInserts.push(...rows);
-            state.websites.push(...rows);
-            return { data: rows, error: null };
-          }
-          if (op === "delete") {
-            const toDel = inFilter?.vals || [];
-            state.websiteDeletes.push(...toDel);
-            state.websites = state.websites.filter((w) => !toDel.includes(w.id));
-            return { data: null, error: null };
-          }
-        }
-
-        if (table === "sourcing_contacts") {
-          if (op === "select") {
-            return {
-              data: state.contacts.filter((c) => !eqFilters.company_id || c.company_id === eqFilters.company_id),
-              error: null,
-            };
-          }
-          if (op === "update") {
-            state.contactUpdates.push({ id: eqFilters.id, inFilter, payload });
-            state.contacts = state.contacts.map((c) => {
-              const matchId = eqFilters.id ? c.id === eqFilters.id : true;
-              const matchIn = inFilter ? inFilter.vals.includes(c[inFilter.col]) : true;
-              const matchComp = eqFilters.company_id ? c.company_id === eqFilters.company_id : true;
-              return matchId && matchIn && matchComp ? { ...c, ...payload } : c;
-            });
-            return { data: null, error: null };
-          }
-          if (op === "insert") {
-            const rows = (Array.isArray(payload) ? payload : [payload]).map((r, i) => ({
-              id: `ct-new-${Date.now()}-${i}`,
-              ...r,
-            }));
-            state.contactInserts.push(...rows);
-            state.contacts.push(...rows);
-            return { data: rows, error: null };
-          }
-        }
-
-        if (table === "sourcing_brands") {
-          if (op !== "select") state.brandTouched = true;
-          return { data: state.brands, error: null };
-        }
-
-        return { data: [], error: null };
+    async rpc(fn: string, args: Record<string, any>) {
+      rpcCalls.push({ fn, args });
+      if (opts.rpcError) {
+        return { data: null, error: opts.rpcError };
+      }
+      return {
+        data: { success: true, company_id: args.p_company_id, updated_at: new Date().toISOString() },
+        error: null,
       };
-
+    },
+    from(table: string) {
       const builder: any = {
-        select() {
-          return builder;
-        },
-        update(p: any) {
-          op = "update";
-          payload = p;
-          return builder;
-        },
-        insert(p: any) {
-          op = "insert";
-          payload = p;
-          return builder;
-        },
-        delete() {
-          op = "delete";
-          return builder;
-        },
-        eq(col: string, val: any) {
-          eqFilters[col] = val;
-          return builder;
-        },
-        in(col: string, vals: any[]) {
-          inFilter = { col, vals };
-          return builder;
-        },
-        order() {
-          return builder;
-        },
-        maybeSingle() {
-          return exec();
-        },
-        single() {
-          return exec();
-        },
-        then(resolve: any, reject: any) {
-          return exec().then(resolve, reject);
-        },
+        select: () => builder,
+        eq: () => builder,
+        order: () => builder,
+        single: async () => ({
+          data:
+            table === "sourcing_companies"
+              ? {
+                  ...opts.company,
+                  sourcing_brands: [],
+                  sourcing_contacts: [],
+                  sourcing_websites: [],
+                  sourcing_sources: [],
+                }
+              : null,
+          error: null,
+        }),
+        maybeSingle: async () => ({ data: opts.company, error: null }),
       };
       return builder;
     },
   };
 
-  return { client, state };
+  return { client, rpcCalls };
 }
 
-describe("ADM-BSRC-013-R2 Complete Candidate Detail Editing", () => {
+describe("ADM-BSRC-013-R2 & R3 Complete Candidate Detail Editing (Atomic & Concurrency Safe)", () => {
   it("validates HTTP/HTTPS website URLs and rejects unsafe schemes and private hosts", () => {
     expect(normalizeAndValidateWebsiteUrl("https://kselectnetwork.com")).toEqual({
       valid: true,
@@ -247,13 +113,44 @@ describe("ADM-BSRC-013-R2 Complete Candidate Detail Editing", () => {
     expect(validateContactEmail("").valid).toBe(false);
   });
 
+  it("validates explicit website delta ops without touching omitted legacy websites", () => {
+    const res = validateAndNormalizeWebsiteOps({
+      expectedWebsiteIds: ["ws-legacy", "ws-old"],
+      deleteIds: ["ws-old"],
+      updateRows: [],
+      insertRows: [{ url: "official.brand.com", label: "OFFICIAL", isPrimary: true }],
+      primaryWebsiteId: null,
+      primaryInsertIndex: 0,
+    });
+    expect(res.valid).toBe(true);
+    if (res.valid) {
+      expect(res.normalized.expected_website_ids).toEqual(["ws-legacy", "ws-old"]);
+      expect(res.normalized.delete_ids).toEqual(["ws-old"]);
+      expect(res.normalized.insert_rows[0].url).toBe("https://official.brand.com");
+      expect(res.normalized.primary_insert_index).toBe(0);
+    }
+
+    // Reject conflicting delete + update on same ID
+    const badConflict = validateAndNormalizeWebsiteOps({
+      deleteIds: ["ws-1"],
+      updateRows: [{ id: "ws-1", url: "https://example.com" }],
+    });
+    expect(badConflict.valid).toBe(false);
+
+    // Reject setting a deleted website as primary
+    const badPrimary = validateAndNormalizeWebsiteOps({
+      deleteIds: ["ws-1"],
+      primaryWebsiteId: "ws-1",
+    });
+    expect(badPrimary.valid).toBe(false);
+  });
+
   it("computes targeted website diff preserving unchanged IDs and rejecting foreign IDs", () => {
     const existing = [
       { id: "ws-1", url: "https://official.example.com", label: "OFFICIAL" as const, is_primary: true },
       { id: "ws-2", url: "https://shop.example.com", label: "SHOP" as const, is_primary: false },
     ];
 
-    // Keep ws-1 unchanged, update ws-2 URL, add ws-3
     const res = planWebsiteDiff(existing, [
       { id: "ws-1", url: "https://official.example.com", label: "OFFICIAL", isPrimary: true },
       { id: "ws-2", url: "https://store.example.com", label: "SHOP", isPrimary: false },
@@ -269,146 +166,101 @@ describe("ADM-BSRC-013-R2 Complete Candidate Detail Editing", () => {
       expect(res.plan.toDeleteIds).toEqual([]);
     }
 
-    // Foreign ID ownership rejection
     const foreignRes = planWebsiteDiff(existing, [
       { id: "ws-other-company", url: "https://evil.example.com", label: "OFFICIAL", isPrimary: true },
     ]);
     expect(foreignRes.valid).toBe(false);
   });
 
-  it("updates company overview, official website, and primary contact while preserving brands, secondary contacts, and unchanged websites", async () => {
-    const { client, state } = createMockSupabase({
+  it("invokes single atomic RPC with explicit websiteOps=null during unrelated edits", async () => {
+    const { client, rpcCalls } = createRpcMockSupabase({
       company: {
         id: "comp-1",
-        company_name_kr: "기존회사",
-        company_name_en: "Old Co",
-        representative_name: null,
-        business_registration_number: null,
-        address_line1: "서울시 강남구",
-        address_formatted_kr: "서울시 강남구",
-        company_phone: "02-111-2222",
-        description_kr: "기존 소개",
-        description_en: null,
-        grade: "A",
-        status: "SAVED",
-        marketing_consent_status: "CONSENTED",
-        updated_at: "2026-12-23T10:00:00.000Z",
+        company_name_kr: "신규회사",
+        representative_name: "홍길동",
+        business_registration_number: "012-34-56789",
+        company_phone: "02-999-8888",
+        updated_at: "2026-12-23T12:00:00.000Z",
       },
-      websites: [
-        { id: "ws-1", company_id: "comp-1", url: "https://unchanged.example.com", label: "BRAND", is_primary: false },
-      ],
-      contacts: [
-        { id: "ct-1", company_id: "comp-1", name: "김대표", email: "old@brand.com", phone: "010-0000-1111", is_primary: true },
-        { id: "ct-2", company_id: "comp-1", name: "이대리", email: "secondary@brand.com", phone: "010-2222-3333", is_primary: false },
-      ],
-      brands: [
-        { id: "br-1", company_id: "comp-1", brand_name_kr: "기존브랜드" },
-      ],
     });
 
     const result = await updateSourcingCompanyOverview(
       "comp-1",
       {
         companyNameKr: "신규회사",
-        companyNameEn: "", // explicit intentional clear -> null
+        companyNameEn: "",
         representativeName: "홍길동",
         businessRegistrationNumber: "012-34-56789",
-        legalAddress: "서울시 서초구 테헤란로 99",
+        legalAddress: "서울시 서초구",
         companyPhone: "02-999-8888",
-        descriptionKr: "업데이트된 소개",
-        descriptionEn: "Updated English Description",
-        websites: [
-          { url: "https://official.brand.com", label: "OFFICIAL", isPrimary: true },
-          { id: "ws-1", url: "https://unchanged.example.com", label: "BRAND", isPrimary: false },
-        ],
-        primaryContact: {
-          id: "ct-1",
-          name: "김팀장",
-          jobTitle: "해외영업 팀장",
-          department: "글로벌팀",
-          email: "new.primary@brand.com",
-          phone: "010-7777-8888",
-        },
         expectedUpdatedAt: "2026-12-23T10:00:00.000Z",
       },
       { updatedBy: "staff-user-1", customClient: client }
     );
 
     expect(result.success).toBe(true);
-    expect(state.company.company_name_kr).toBe("신규회사");
-    expect(state.company.company_name_en).toBeNull();
-    expect(state.company.representative_name).toBe("홍길동");
-    expect(state.company.business_registration_number).toBe("012-34-56789");
-    expect(state.company.address_formatted_kr).toBe("서울시 서초구 테헤란로 99");
-    expect(state.company.company_phone).toBe("02-999-8888");
-    expect(state.company.updated_by).toBe("staff-user-1");
-
-    // Unrelated fields preserved
-    expect(state.company.grade).toBe("A");
-    expect(state.company.status).toBe("SAVED");
-    expect(state.company.marketing_consent_status).toBe("CONSENTED");
-    expect(state.brandTouched).toBe(false);
-    expect(state.brands).toHaveLength(1);
-
-    // Website differential preservation: ws-1 untouched, official inserted
-    expect(state.websiteDeletes).toEqual([]);
-    expect(state.websiteUpdates).toEqual([]);
-    expect(state.websiteInserts).toHaveLength(1);
-    expect(state.websites.find((w) => w.id === "ws-1")?.url).toBe("https://unchanged.example.com");
-
-    // Primary contact updated in place (same ID), secondary contact preserved
-    expect(state.contacts).toHaveLength(2);
-    expect(state.contacts.find((c) => c.id === "ct-1")?.email).toBe("new.primary@brand.com");
-    expect(state.contacts.find((c) => c.id === "ct-2")?.email).toBe("secondary@brand.com");
+    expect(rpcCalls).toHaveLength(1);
+    expect(rpcCalls[0].fn).toBe("update_sourcing_company_overview_atomic");
+    expect(rpcCalls[0].args.p_company_fields).toEqual({
+      company_name_kr: "신규회사",
+      company_name_en: null,
+      representative_name: "홍길동",
+      business_registration_number: "012-34-56789",
+      address_line1: "서울시 서초구",
+      address_formatted_kr: "서울시 서초구",
+      company_phone: "02-999-8888",
+    });
+    expect(rpcCalls[0].args.p_website_ops).toBeNull();
+    expect(rpcCalls[0].args.p_primary_contact).toBeNull();
+    expect(rpcCalls[0].args.p_updated_by).toBe("staff-user-1");
   });
 
-  it("rejects stale concurrent edits before mutating any record", async () => {
-    const { client, state } = createMockSupabase({
-      company: {
-        id: "comp-1",
-        company_name_kr: "최신회사",
-        updated_at: "2026-12-23T12:00:00.000Z",
-      },
-      websites: [],
-      contacts: [],
+  it("never silently drops company_phone when DB write fails", async () => {
+    const { client, rpcCalls } = createRpcMockSupabase({
+      company: { id: "comp-1", company_name_kr: "테스트회사" },
+      rpcError: { message: 'column "company_phone" of relation "sourcing_companies" does not exist' },
     });
 
     await expect(
       updateSourcingCompanyOverview(
         "comp-1",
-        {
-          companyNameKr: "오래된수정",
-          expectedUpdatedAt: "2026-12-23T10:00:00.000Z",
-        },
+        { companyNameKr: "테스트회사", companyPhone: "02-1234-5678" },
         { customClient: client }
       )
-    ).rejects.toThrow(/먼저 수정/);
+    ).rejects.toThrow(/company_phone/);
 
-    expect(state.company.company_name_kr).toBe("최신회사");
+    // Must NOT retry without company_phone!
+    expect(rpcCalls).toHaveLength(1);
   });
 
-  it("throws explicitly on failed DB writes (no silent partial success)", async () => {
-    const { client } = createMockSupabase({
-      company: {
-        id: "comp-1",
-        company_name_kr: "테스트회사",
-        updated_at: "2026-12-23T10:00:00.000Z",
-      },
-      websites: [],
-      contacts: [],
-      failOnTable: "sourcing_websites",
-    });
-
-    await expect(
-      updateSourcingCompanyOverview(
-        "comp-1",
-        {
-          companyNameKr: "테스트회사",
-          websites: [{ url: "https://fail-test.example.com", label: "OFFICIAL", isPrimary: true }],
+  it("maps concurrent company, website, and contact conflicts cleanly", async () => {
+    for (const conflictPrefix of [
+      "CONCURRENT_EDIT_CONFLICT",
+      "CONCURRENT_WEBSITE_CONFLICT",
+      "CONCURRENT_CONTACT_CONFLICT",
+    ]) {
+      const { client } = createRpcMockSupabase({
+        company: { id: "comp-1", company_name_kr: "테스트회사" },
+        rpcError: {
+          message: `${conflictPrefix}: 다른 관리자가 먼저 변경했습니다.`,
+          code: "40001",
         },
-        { customClient: client }
-      )
-    ).rejects.toThrow(/웹사이트 추가 실패/);
+      });
+
+      let caught: any = null;
+      try {
+        await updateSourcingCompanyOverview(
+          "comp-1",
+          { companyNameKr: "오래된수정", expectedUpdatedAt: "2026-12-23T10:00:00.000Z" },
+          { customClient: client }
+        );
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).not.toBeNull();
+      expect(caught.code).toBe("CONCURRENT_EDIT_CONFLICT");
+      expect(caught.message).toMatch(/다른 관리자가 먼저 변경/);
+    }
   });
 
   it("enforces primary contact ownership and preserves single primary invariant", () => {

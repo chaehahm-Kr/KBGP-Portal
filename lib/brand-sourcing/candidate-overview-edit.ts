@@ -41,6 +41,38 @@ export interface PrimaryContactOverviewInput {
   jobTitle?: string | null;
   email: string;
   phone?: string | null;
+  /** Concurrency guards for primary contact */
+  expectedContactId?: string | null;
+  expectedContactUpdatedAt?: string | null;
+}
+
+export interface ExplicitWebsiteUpdateRow {
+  id: string;
+  url: string;
+  label?: SourcingWebsiteLabel;
+  isPrimary?: boolean;
+}
+
+export interface ExplicitWebsiteInsertRow {
+  url: string;
+  label?: SourcingWebsiteLabel;
+  isPrimary?: boolean;
+  source?: "SOURCE_EXHIBITION" | "OFFICIAL_WEBSITE" | "MANUAL";
+}
+
+export interface ExplicitWebsiteOperationsInput {
+  /** Snapshot of website IDs when the form loaded — prevents stale forms from deleting or colliding with concurrently added websites */
+  expectedWebsiteIds?: string[];
+  /** ONLY website IDs explicitly removed by the user */
+  deleteIds?: string[];
+  /** ONLY existing websites whose url, label, or primary flag changed */
+  updateRows?: ExplicitWebsiteUpdateRow[];
+  /** Newly added websites */
+  insertRows?: ExplicitWebsiteInsertRow[];
+  /** Explicit primary website ID among existing websites */
+  primaryWebsiteId?: string | null;
+  /** Explicit 0-based index among insertRows to mark as primary */
+  primaryInsertIndex?: number | null;
 }
 
 export interface UpdateSourcingCompanyOverviewInput {
@@ -52,8 +84,8 @@ export interface UpdateSourcingCompanyOverviewInput {
   companyPhone?: string | null;
   descriptionKr?: string | null;
   descriptionEn?: string | null;
-  /** When provided, applies a targeted differential update to sourcing_websites. Omitting preserves existing websites untouched. */
-  websites?: IncomingWebsiteInput[];
+  /** Explicit website delta operations. Omitted during unrelated edits so unchanged legacy websites are untouched. */
+  websiteOps?: ExplicitWebsiteOperationsInput | null;
   /** When provided, updates the existing primary contact (preserving ID & secondary contacts) or creates a new primary contact. Omitting preserves contacts untouched. */
   primaryContact?: PrimaryContactOverviewInput | null;
   /** Optimistic concurrency guard: must match current sourcing_companies.updated_at if provided. */
@@ -362,6 +394,111 @@ export function planPrimaryContactUpdate(
       action: "insert",
       demoteIds,
       values,
+    },
+  };
+}
+
+export interface NormalizedRpcWebsiteOps {
+  expected_website_ids?: string[];
+  delete_ids: string[];
+  update_rows: Array<{
+    id: string;
+    url: string;
+    label: SourcingWebsiteLabel;
+    is_primary?: boolean;
+  }>;
+  insert_rows: Array<{
+    url: string;
+    label: SourcingWebsiteLabel;
+    is_primary: boolean;
+    source: "SOURCE_EXHIBITION" | "OFFICIAL_WEBSITE" | "MANUAL";
+  }>;
+  primary_website_id: string | null;
+  primary_insert_index: number | null;
+}
+
+/**
+ * Validates and normalizes explicit website delta operations for the atomic RPC.
+ * - ONLY validates URLs on newly inserted or explicitly updated rows (never rejects unchanged legacy URLs!).
+ * - Never infers deletions from omitted website rows.
+ * - Rejects duplicate URLs within the submitted operations.
+ */
+export function validateAndNormalizeWebsiteOps(
+  ops: ExplicitWebsiteOperationsInput
+): { valid: true; normalized: NormalizedRpcWebsiteOps } | { valid: false; error: string } {
+  const deleteIds = Array.from(new Set((ops.deleteIds || []).filter(Boolean)));
+  const deleteIdSet = new Set(deleteIds);
+  const seenUrls = new Set<string>();
+
+  const updateRows: NormalizedRpcWebsiteOps["update_rows"] = [];
+  for (const row of ops.updateRows || []) {
+    if (!row.id) {
+      return { valid: false, error: "수정할 웹사이트 ID가 누락되었습니다." };
+    }
+    if (deleteIdSet.has(row.id)) {
+      return { valid: false, error: `삭제와 수정이 동시에 요청된 웹사이트 ID입니다: ${row.id}` };
+    }
+    const urlCheck = normalizeAndValidateWebsiteUrl(row.url);
+    if (!urlCheck.valid) {
+      return { valid: false, error: urlCheck.error };
+    }
+    const key = urlCheck.normalizedUrl.toLowerCase();
+    if (seenUrls.has(key)) {
+      return { valid: false, error: `중복된 웹사이트 URL입니다: ${urlCheck.normalizedUrl}` };
+    }
+    seenUrls.add(key);
+
+    updateRows.push({
+      id: row.id,
+      url: urlCheck.normalizedUrl,
+      label: sanitizeWebsiteLabel(row.label),
+      ...(row.isPrimary !== undefined ? { is_primary: Boolean(row.isPrimary) } : {}),
+    });
+  }
+
+  const insertRows: NormalizedRpcWebsiteOps["insert_rows"] = [];
+  for (const row of ops.insertRows || []) {
+    const urlCheck = normalizeAndValidateWebsiteUrl(row.url);
+    if (!urlCheck.valid) {
+      return { valid: false, error: urlCheck.error };
+    }
+    const key = urlCheck.normalizedUrl.toLowerCase();
+    if (seenUrls.has(key)) {
+      return { valid: false, error: `중복된 웹사이트 URL입니다: ${urlCheck.normalizedUrl}` };
+    }
+    seenUrls.add(key);
+
+    insertRows.push({
+      url: urlCheck.normalizedUrl,
+      label: sanitizeWebsiteLabel(row.label),
+      is_primary: Boolean(row.isPrimary),
+      source: row.source || "MANUAL",
+    });
+  }
+
+  const primaryWebsiteId = ops.primaryWebsiteId || null;
+  if (primaryWebsiteId && deleteIdSet.has(primaryWebsiteId)) {
+    return { valid: false, error: "삭제 예정인 웹사이트를 대표 웹사이트로 지정할 수 없습니다." };
+  }
+
+  const primaryInsertIndex =
+    typeof ops.primaryInsertIndex === "number" &&
+    ops.primaryInsertIndex >= 0 &&
+    ops.primaryInsertIndex < insertRows.length
+      ? ops.primaryInsertIndex
+      : null;
+
+  return {
+    valid: true,
+    normalized: {
+      ...(ops.expectedWebsiteIds !== undefined
+        ? { expected_website_ids: Array.from(new Set(ops.expectedWebsiteIds.filter(Boolean))) }
+        : {}),
+      delete_ids: deleteIds,
+      update_rows: updateRows,
+      insert_rows: insertRows,
+      primary_website_id: primaryWebsiteId,
+      primary_insert_index: primaryInsertIndex,
     },
   };
 }
