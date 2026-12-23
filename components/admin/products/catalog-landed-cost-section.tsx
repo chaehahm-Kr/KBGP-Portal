@@ -42,31 +42,31 @@ interface Props {
 
 const SOURCE_BADGE_MAP: Record<ValueSource, { label: string; cls: string }> = {
   GLOBAL_DEFAULT: {
-    label: "Global Default",
+    label: "글로벌 기본값",
     cls: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
   },
   PRODUCT_OVERRIDE: {
-    label: "Product Override",
+    label: "제품 오버라이드",
     cls: "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300",
   },
   SCENARIO_OVERRIDE: {
-    label: "Scenario Override",
+    label: "시나리오 설정",
     cls: "bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300",
   },
   SAVED_SIMULATION: {
-    label: "Saved Simulation",
+    label: "저장 시뮬레이션",
     cls: "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300",
   },
   MANUAL_ESTIMATE: {
-    label: "Manual Estimate",
+    label: "수동 추정",
     cls: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
   },
   LEGACY_MANUAL: {
-    label: "Legacy Manual",
+    label: "기존 수동값",
     cls: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
   },
   PRODUCT_MASTER: {
-    label: "Product Master",
+    label: "마스터 값",
     cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
   },
   TWODAY_API: {
@@ -120,10 +120,13 @@ export function CatalogLandedCostSection({
   const [manualReasonInput, setManualReasonInput] = useState<string>("");
   const [syncToCurationBase, setSyncToCurationBase] = useState<boolean>(false);
 
-  // Reverse Target FOB Calculator State
+  // Reverse Target FOB Calculator State & Expandable UX State (KSN-LC-001-R2)
   const [targetSrpInput, setTargetSrpInput] = useState<string>(
     curationSrpUsd ? curationSrpUsd.toFixed(2) : ""
   );
+  const [showDetailedBreakdown, setShowDetailedBreakdown] = useState(false);
+  const [showReverseFob, setShowReverseFob] = useState(false);
+  const [showApplyPreview, setShowApplyPreview] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -507,30 +510,30 @@ export function CatalogLandedCostSection({
               </span>
             </div>
             <div>
-              <span className="text-zinc-400 block">Operational Eligibility</span>
-              {calcResult.eligibleForOperationalConfirmation ? (
-                <strong className="text-emerald-700 dark:text-emerald-400">Verified Ready</strong>
-              ) : isProvisionalPreview ? (
-                <strong className="text-amber-700 dark:text-amber-300">Provisional Only (Blocked)</strong>
+              <span className="text-zinc-400 block">계산 상태</span>
+              {calcResult.isReady && !calcResult.isProvisional ? (
+                <strong className="text-emerald-700 dark:text-emerald-400">검증 완료</strong>
+              ) : calcResult.isReady && calcResult.isProvisional ? (
+                <strong className="text-amber-700 dark:text-amber-300">용적 기준 추정</strong>
               ) : (
-                <strong className="text-red-600 dark:text-red-400">Blocked</strong>
+                <strong className="text-red-600 dark:text-red-400">계산 불가</strong>
               )}
             </div>
           </div>
 
-          {/* Provisional Volume-Only Preview Banner (KSN-LC-001-R1) */}
+          {/* Provisional Volume-Only Notice (Concise Korean R2) */}
           {isProvisionalPreview && activeBreakdown && (
-            <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 space-y-1">
-              <div className="font-bold flex items-center gap-2 flex-wrap">
-                <span>⚠️ Provisional Volume-Only Estimate (임시 용적 기준 추정치)</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-200/80 dark:bg-amber-900 text-amber-900 dark:text-amber-100 font-mono">
-                  Not Verified Capacity · Operational Confirmation Blocked
-                </span>
-              </div>
-              <p className="text-[11px]">
-                {calcResult.provisionalReason ||
-                  "중량/적재하중 정보가 미설정되거나 불일치하여 용적(CBM) 기준 임시 추정치를 표시합니다. Trading 운영 원가 확정은 물류 데이터 검증 완료 후 가능합니다."}
-              </p>
+            <div className="p-2.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-[11px] text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                ⚠️ <strong>용적(CBM) 기준 임시 추정</strong> — 물리적 하중 미검증 (저장·운영 확정 가능, 경고 스냅샷 보존)
+              </span>
+              <button
+                type="button"
+                onClick={onNavigateToLogistics}
+                className="font-bold underline cursor-pointer"
+              >
+                물류 정보 확인 →
+              </button>
             </div>
           )}
 
@@ -702,37 +705,65 @@ export function CatalogLandedCostSection({
             </div>
           </div>
 
-          {/* Cost Breakdown Cards (Verified or Provisional Volume-Only Preview) */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            {[
-              { label: "FOB / Unit", val: activeBreakdown?.fobUnitCostUsd },
-              { label: "Logistics / Unit", val: activeBreakdown?.logisticsPerUnitUsd },
-              { label: "Estimated Duty / Unit", val: activeBreakdown?.dutyPerUnitUsd },
-              { label: "Other Import / Unit", val: activeBreakdown?.otherImportCostPerUnitUsd },
-              { label: "Total Import / Unit", val: activeBreakdown?.importCostPerUnitUsd },
-              {
-                label: isProvisionalPreview ? "Provisional Landed / Unit" : "Calculated Landed / Unit",
-                val: activeBreakdown?.landedCostPerUnitUsd,
-                highlight: true,
-              },
-            ].map((item) => (
-              <div
-                key={item.label}
-                className={`p-3 rounded-lg border ${
-                  item.highlight
-                    ? "border-indigo-300 dark:border-indigo-800 bg-indigo-50/50 dark:bg-indigo-950/30"
-                    : "border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/40"
-                }`}
-              >
+          {/* Simplified Key Result Summary + Expandable Cost Breakdown (KSN-LC-001-R2) */}
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-lg border border-indigo-200 dark:border-indigo-900 bg-indigo-50/40 dark:bg-indigo-950/20">
+            <div className="flex flex-wrap items-center gap-5">
+              <div>
                 <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                  {item.label}
+                  {isProvisionalPreview ? "예상 Landed Cost (용적 기준)" : "예상 Landed Cost / 단위"}
                 </div>
-                <div className="text-base font-extrabold font-mono text-zinc-950 dark:text-white mt-0.5">
-                  {item.val !== undefined && item.val !== null ? `$${item.val.toFixed(2)}` : "—"}
+                <div className="text-xl font-extrabold font-mono text-zinc-950 dark:text-white">
+                  {activeBreakdown ? `$${activeBreakdown.landedCostPerUnitUsd.toFixed(2)}` : "—"}
                 </div>
               </div>
-            ))}
+              <div className="text-[11px] text-zinc-600 dark:text-zinc-300 font-mono space-x-3">
+                <span>FOB: {activeBreakdown ? `$${activeBreakdown.fobUnitCostUsd.toFixed(2)}` : "—"}</span>
+                <span>물류: {activeBreakdown ? `$${activeBreakdown.logisticsPerUnitUsd.toFixed(2)}` : "—"}</span>
+                <span>관세: {activeBreakdown ? `$${activeBreakdown.dutyPerUnitUsd.toFixed(2)}` : "—"}</span>
+                <span>수입비용 합계: {activeBreakdown ? `$${activeBreakdown.importCostPerUnitUsd.toFixed(2)}` : "—"}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowDetailedBreakdown((p) => !p)}
+              className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:underline cursor-pointer"
+            >
+              {showDetailedBreakdown ? "상세 내역 접기 ▲" : "상세 비용 내역 보기 ▼"}
+            </button>
           </div>
+
+          {showDetailedBreakdown && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              {[
+                { label: "FOB / 단위", val: activeBreakdown?.fobUnitCostUsd },
+                { label: "물류비 / 단위", val: activeBreakdown?.logisticsPerUnitUsd },
+                { label: "예상 관세 / 단위", val: activeBreakdown?.dutyPerUnitUsd },
+                { label: "기타 수입비용 / 단위", val: activeBreakdown?.otherImportCostPerUnitUsd },
+                { label: "수입비용 합계 / 단위", val: activeBreakdown?.importCostPerUnitUsd },
+                {
+                  label: isProvisionalPreview ? "임시 Landed / 단위" : "계산 Landed / 단위",
+                  val: activeBreakdown?.landedCostPerUnitUsd,
+                  highlight: true,
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className={`p-3 rounded-lg border ${
+                    item.highlight
+                      ? "border-indigo-300 dark:border-indigo-800 bg-indigo-50/50 dark:bg-indigo-950/30"
+                      : "border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/40"
+                  }`}
+                >
+                  <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
+                    {item.label}
+                  </div>
+                  <div className="text-base font-extrabold font-mono text-zinc-950 dark:text-white mt-0.5">
+                    {item.val !== undefined && item.val !== null ? `$${item.val.toFixed(2)}` : "—"}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Manual Estimate Panel (Option B) */}
           {estimationMode === "MANUAL" && (
@@ -824,19 +855,66 @@ export function CatalogLandedCostSection({
             effectiveEstimatedLandedCostUsd !== null && (
               <button
                 type="button"
-                onClick={() =>
-                  onApplyRecommendedPrices({
-                    wholesaleUsd: targetPricing.recommendedWholesaleUsd!,
-                    srpUsd: targetPricing.recommendedSrpUsd!,
-                    landedCostUsd: Number(effectiveEstimatedLandedCostUsd.toFixed(2)),
-                  })
-                }
+                onClick={() => setShowApplyPreview((p) => !p)}
                 className="px-3.5 py-1.5 text-xs font-bold rounded bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer"
               >
-                권장가 Curation Base에 적용 (MAP 유지)
+                {showApplyPreview ? "적용 미리보기 닫기" : "권장가 Curation Base 적용 미리보기"}
               </button>
             )}
         </div>
+
+        {/* Explicit Preview Confirmation before applying Recommended Prices to Curation Base (KSN-LC-001-R2) */}
+        {showApplyPreview &&
+          targetPricing.isValid &&
+          targetPricing.recommendedWholesaleUsd !== null &&
+          targetPricing.recommendedSrpUsd !== null &&
+          effectiveEstimatedLandedCostUsd !== null && (
+            <div className="mx-4 mt-4 p-3.5 rounded-lg border border-indigo-300 dark:border-indigo-800 bg-indigo-50/60 dark:bg-indigo-950/30 text-xs space-y-2.5">
+              <div className="font-bold text-indigo-950 dark:text-indigo-100">
+                Curation Base 적용 미리보기 (MAP · Trading 확정 원가/판매가는 변경되지 않음)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono text-[11px]">
+                <div className="p-2 rounded bg-white dark:bg-zinc-900 border border-indigo-200 dark:border-indigo-900">
+                  <span className="text-zinc-400 block">Landed Cost</span>
+                  <span>{curationLandedCostUsd !== null ? `$${curationLandedCostUsd.toFixed(2)}` : "미설정"}</span> →{" "}
+                  <strong className="text-indigo-700 dark:text-indigo-300">${effectiveEstimatedLandedCostUsd.toFixed(2)}</strong>
+                </div>
+                <div className="p-2 rounded bg-white dark:bg-zinc-900 border border-indigo-200 dark:border-indigo-900">
+                  <span className="text-zinc-400 block">Wholesale</span>
+                  <span>{curationWholesaleUsd !== null ? `$${curationWholesaleUsd.toFixed(2)}` : "미설정"}</span> →{" "}
+                  <strong className="text-indigo-700 dark:text-indigo-300">${targetPricing.recommendedWholesaleUsd.toFixed(2)}</strong>
+                </div>
+                <div className="p-2 rounded bg-white dark:bg-zinc-900 border border-indigo-200 dark:border-indigo-900">
+                  <span className="text-zinc-400 block">SRP</span>
+                  <span>{curationSrpUsd !== null ? `$${curationSrpUsd.toFixed(2)}` : "미설정"}</span> →{" "}
+                  <strong className="text-indigo-700 dark:text-indigo-300">${targetPricing.recommendedSrpUsd.toFixed(2)}</strong>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowApplyPreview(false)}
+                  className="px-3 py-1 rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 text-[11px] font-semibold cursor-pointer"
+                >
+                  취소
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onApplyRecommendedPrices({
+                      wholesaleUsd: targetPricing.recommendedWholesaleUsd!,
+                      srpUsd: targetPricing.recommendedSrpUsd!,
+                      landedCostUsd: Number(effectiveEstimatedLandedCostUsd.toFixed(2)),
+                    });
+                    setShowApplyPreview(false);
+                  }}
+                  className="px-3.5 py-1 rounded bg-indigo-600 text-white hover:bg-indigo-700 text-[11px] font-bold cursor-pointer"
+                >
+                  확인 및 적용 (MAP 유지)
+                </button>
+              </div>
+            </div>
+          )}
 
         <div className="p-4 space-y-5">
           {/* Editable Target Margins */}
@@ -973,18 +1051,22 @@ export function CatalogLandedCostSection({
 
           <p className="text-[11px] text-zinc-400">{targetPricing.disclaimer}</p>
 
-          {/* Target Cost & Reverse FOB Calculator */}
-          <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-xs font-bold text-zinc-800 dark:text-zinc-200">
-                🎯 Target Cost &amp; Reverse FOB Calculator (소싱 협상 역산)
-              </h4>
-              <span className="text-[10px] text-zinc-400">
-                공급가(FOB)를 자동 덮어쓰지 않는 협상 참고용 역산입니다.
+          {/* Expandable Target Cost & Reverse FOB Calculator (KSN-LC-001-R2) */}
+          <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 space-y-3">
+            <button
+              type="button"
+              onClick={() => setShowReverseFob((p) => !p)}
+              className="w-full flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+            >
+              <span>🎯 목표 원가 · 역산 FOB 계산기 (소싱 협상용)</span>
+              <span className="text-[11px] font-semibold text-zinc-500">
+                {showReverseFob ? "접기 ▲" : "펼치기 ▼"}
               </span>
-            </div>
+            </button>
 
-            <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs items-end">
+            {showReverseFob && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs items-end">
               <div>
                 <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
                   Target US SRP ($)
@@ -1049,6 +1131,8 @@ export function CatalogLandedCostSection({
               <div className="p-2.5 rounded bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
                 {reverseFob.issues[0]?.message}
               </div>
+            )}
+              </>
             )}
           </div>
         </div>

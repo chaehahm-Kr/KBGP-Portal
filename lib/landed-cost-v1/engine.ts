@@ -351,8 +351,13 @@ export function calculateOceanFclLandedCost(
   }
 
   // 5. Authoritative Ocean FCL Arithmetic (preserve full precision internally)
+  // R2 Policy: missing payload or weight warnings do NOT block saving or explicit staff operational confirmation;
+  // warnings and provisional volume-only assumptions are preserved in the snapshot and never labeled as verified payload capacity.
   const breakdown = computeBreakdown(resolvedQuantity.value, fobRaw!, resolvedFreight.value, containerCount);
   const isProvisional = Boolean(capacity?.isProvisional);
+  if (isProvisional && capacity?.provisionalReason) {
+    assumptions.push(`Volume-Only Capacity Notice: ${capacity.provisionalReason}`);
+  }
 
   return {
     contractVersion: LANDED_COST_CONTRACT_VERSION,
@@ -361,7 +366,7 @@ export function calculateOceanFclLandedCost(
     currency: "USD",
     isReady: true,
     isProvisional,
-    eligibleForOperationalConfirmation: !isProvisional,
+    eligibleForOperationalConfirmation: true,
     provisionalReason: capacity?.provisionalReason || null,
     calculatedAt,
     settingsVersion: settings.version,

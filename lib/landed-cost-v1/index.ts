@@ -7,3 +7,4 @@ export * from "./types";
 export * from "./constants";
 export * from "./logistics-validator";
 export * from "./engine";
+export * from "./canonical-logistics";

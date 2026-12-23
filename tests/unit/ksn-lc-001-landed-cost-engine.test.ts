@@ -89,13 +89,13 @@ describe("KSN-LC-001: Shared Landed Cost Engine, Logistics Validation & Pricing"
         cartonWeightKg: 10,
       });
 
-      expect(validation.isValid).toBe(false);
       expect(validation.combinedPackageWeightKg).toBeCloseTo(11.96, 2);
-      const err = validation.issues.find((i) => i.code === "CARTON_WEIGHT_LESS_THAN_PACKAGES");
-      expect(err).toBeDefined();
-      expect(err?.severity).toBe("ERROR");
-      expect(err?.remediationTarget).toBe("LOGISTICS_TAB");
+      const warn = validation.issues.find((i) => i.code === "CARTON_WEIGHT_LESS_THAN_PACKAGES");
+      expect(warn).toBeDefined();
+      expect(warn?.severity).toBe("WARNING");
+      expect(warn?.remediationTarget).toBe("LOGISTICS_TAB");
 
+      // R2 Policy: weight inconsistency emits WARNING & provisional volume-only estimate (does not block saving/confirmation)
       const costRes = calculateOceanFclLandedCost({
         fobUnitCostUsd: 4.8,
         logistics: {
@@ -108,8 +108,10 @@ describe("KSN-LC-001: Shared Landed Cost Engine, Logistics Validation & Pricing"
         },
         globalSettings: makeConfiguredSettings(),
       });
-      expect(costRes.isReady).toBe(false);
-      expect(costRes.breakdown).toBeNull();
+      expect(costRes.isReady).toBe(true);
+      expect(costRes.isProvisional).toBe(true);
+      expect(costRes.capacity?.capacityStatus).toBe("PROVISIONAL_VOLUME_ONLY");
+      expect(costRes.issues.some((i) => i.code === "CARTON_WEIGHT_LESS_THAN_PACKAGES" && i.severity === "WARNING")).toBe(true);
     });
 
     it("computes CBM from canonical dimensions and enforces volume-limited vs weight-limited capacity without double-discounting", () => {

@@ -1,9 +1,9 @@
 # KSN-LANDED-COST-V1 — Shared Technical Integration Contract (Agent 1 → Agent 2)
 
-- **Contract Version**: `1.1.0` (`LANDED_COST_CONTRACT_VERSION` — updated in `KSN-LC-001-R1`)
-- **Producer**: Agent 1 (`KSN-LC-001` / `KSN-LC-001-R1` — Shared Engine, Scenario Settings, Logistics Validation & Product Catalog)
+- **Contract Version**: `1.2.0` (`LANDED_COST_CONTRACT_VERSION` — updated in `KSN-LC-001-R2`)
+- **Producer**: Agent 1 (`KSN-LC-001` / `R1` / `R2` — Shared Engine, Canonical Logistics, Scenario Settings & Product Catalog)
 - **Consumer**: Agent 2 (`KSN-LC-002` — Pricing Simulator & Trading Products Integration + Final Integrated Release)
-- **Latest Branch**: `task/ksn-lc-001-r1-catalog-estimate-capacity` (based on `23d299b`)
+- **Latest Branch**: `task/ksn-lc-001-r2-logistics-save-ux` (based on `988c5c4`)
 
 ---
 
@@ -92,4 +92,19 @@ Non-blocking (`severity: "WARNING"`):
   - `isProvisional: boolean`
   - `eligibleForOperationalConfirmation: boolean` — `true` **ONLY** when `isReady === true` AND `!isProvisional` (Agent 2 can check `eligibleForOperationalConfirmation` as an extra operational confirmation guard; existing `if (!calc.isReady || !calc.breakdown)` already blocks weight-inconsistent products like CABW-001!).
   - `provisionalBreakdown`: populated for Catalog planning preview ONLY when volume, FOB, and freight are valid while carton/package weight has an error; always `null` when `isReady === true` or when volume/FOB/freight are invalid.
-- **No DB Migration Required for R1**: Reuses existing `0206` / `0207` schema without changes.
+- **No DB Migration Required for R1/R2**: Reuses existing `0206` / `0207` schema without changes.
+
+---
+
+## 9. Contract v1.2.0 Additions (`KSN-LC-001-R2` — Canonical Logistics & Warning-Only Weight Policy)
+- **Shared Canonical Logistics Reader/Editor (Zero Duplication)**:
+  - Pure resolver (`lib/landed-cost-v1/canonical-logistics.ts`, exported from `@/lib/landed-cost-v1`):
+    - `resolveCanonicalProductLogistics(rawProductRow)` — resolves `item_*`, `package_*`, `carton_*` with exact `admin_overrides[field] ?? product[field]` precedence and live `derivedCartonCbm` (`W × D × H / 1,000,000`, `null` when incomplete).
+  - Server actions (`lib/landed-cost-v1/canonical-logistics-actions.ts`):
+    - `getCanonicalProductLogisticsAction(productId)`
+    - `updateCanonicalProductLogisticsAction(productId, input)` — enforces `verifyAdminSession()`, numeric validation, consistent dimension→CBM persistence, and optimistic concurrency guard (`expectedUpdatedAt`).
+  - **Action for Agent 2**: Replace direct `product.carton_weight` / `product.package_weight` reads in `trading-simulator-actions.ts` with `resolveCanonicalProductLogistics(product)` so Catalog, Simulator, and Trading Operations always read the exact same effective logistics values (e.g., CABW-001 `13kg` admin override over `10kg` master)!
+- **R2 Approved Calculation Policy**:
+  - Weight/payload issues (`CARTON_WEIGHT_LESS_THAN_PACKAGES`, `MISSING_CARTON_WEIGHT`, `INVALID_CARTON_WEIGHT`, `CONTAINER_MAX_PAYLOAD_NOT_CONFIGURED`) are `severity: "WARNING"`.
+  - They do **NOT** block saving or explicit staff operational confirmation (`isReady: true`, `breakdown` populated, `eligibleForOperationalConfirmation: true`), while `isProvisional: true`, `capacityStatus: "PROVISIONAL_VOLUME_ONLY"`, and all warnings/assumptions are preserved in snapshots and NEVER labeled as verified physical payload capacity.
+  - Impossible calculation inputs (missing FOB, missing freight, invalid/missing volume dimensions, zero/invalid/over-capacity qty) remain blocking `ERROR` (`isReady: false`, `breakdown: null`, `eligibleForOperationalConfirmation: false`).

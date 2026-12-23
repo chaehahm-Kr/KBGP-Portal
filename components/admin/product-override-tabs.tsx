@@ -61,7 +61,7 @@ import {
 } from "@/lib/compliance/v1-product-actions";
 import { stageLargeFiles } from "@/lib/files/stage-form-files";
 import { CatalogLandedCostSection } from "@/components/admin/products/catalog-landed-cost-section";
-import { validateProductLogistics } from "@/lib/landed-cost-v1";
+import { computeCartonCbmFromDimensions, validateProductLogistics } from "@/lib/landed-cost-v1";
 
 interface PendingImageFile {
   id: string;
@@ -561,6 +561,8 @@ export function ProductOverrideTabs({
     });
   };
   const [isPending, startTransition] = useTransition();
+  const [isSaving, setIsSaving] = useState(false);
+  const isSavingRef = useRef(false);
   const [statusMessage, setStatusMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // 90 days calculator helper (Eastern Time standardized)
@@ -1479,7 +1481,20 @@ export function ProductOverrideTabs({
       addNum("carton_depth", ovCartonDepth);
       addNum("carton_height", ovCartonHeight);
       addNum("carton_weight", ovCartonWeight);
-      addNum("carton_cbm", ovCartonCbm);
+      // KSN-LC-001-R2: Always persist dimension-consistent CBM without fabricating values on incomplete dimensions
+      const effCartonW = ovCartonWidth.trim() !== "" ? parseFloat(ovCartonWidth) : Number(product.carton_width);
+      const effCartonD = ovCartonDepth.trim() !== "" ? parseFloat(ovCartonDepth) : Number(product.carton_depth);
+      const effCartonH = ovCartonHeight.trim() !== "" ? parseFloat(ovCartonHeight) : Number(product.carton_height);
+      const derivedCbmOnSave = computeCartonCbmFromDimensions(
+        Number.isFinite(effCartonW) ? effCartonW : null,
+        Number.isFinite(effCartonD) ? effCartonD : null,
+        Number.isFinite(effCartonH) ? effCartonH : null
+      );
+      if (derivedCbmOnSave !== null) {
+        payload["carton_cbm"] = Number(derivedCbmOnSave.toFixed(6));
+      } else {
+        addNum("carton_cbm", ovCartonCbm);
+      }
 
       addNum("palette_carton_qty", ovPaletteCartonQty);
       addNum("palette_width", ovPaletteWidth);
@@ -1533,19 +1548,28 @@ export function ProductOverrideTabs({
       setSavedSelectionStatus(selectionStatus);
       setSavedTradingStatus(tradingStatus);
       setStatusMessage({ type: "success", text: "어드민 변경사항이 성공적으로 저장되었습니다." });
-      router.refresh();
+      // Decouple RSC refresh from save spinner so spinner ends immediately on save completion
+      startTransition(() => {
+        router.refresh();
+      });
       return { success: true };
     } catch (err: any) {
-      const msg = err.message || "저장 실패";
+      const msg = err?.message || "저장 중 오류가 발생했습니다. 입력값은 유지되니 다시 시도해 주세요.";
       setStatusMessage({ type: "error", text: msg });
       return { success: false, error: msg };
     }
   };
 
-  const handleSaveClick = () => {
-    startTransition(async () => {
+  const handleSaveClick = async () => {
+    if (isSavingRef.current) return;
+    isSavingRef.current = true;
+    setIsSaving(true);
+    try {
       await handleSave();
-    });
+    } finally {
+      isSavingRef.current = false;
+      setIsSaving(false);
+    }
   };
 
   const handleSaveForNavigationGuard = useCallback(async (): Promise<{
@@ -1653,10 +1677,10 @@ export function ProductOverrideTabs({
 
           <button
             onClick={handleSaveClick}
-            disabled={isPending}
+            disabled={isSaving}
             className="rounded bg-zinc-950 px-4 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 transition-colors shadow-md cursor-pointer"
           >
-            {isPending ? "저장 중..." : "변경사항 저장"}
+            {isSaving ? "저장 중..." : "변경사항 저장"}
           </button>
         </div>
       </div>
@@ -1801,24 +1825,6 @@ export function ProductOverrideTabs({
           </span>
         </button>
         <button
-          onClick={() => handleTabSwitch("price")}
-          className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer ${
-            activeTab === "price"
-              ? "border-zinc-950 text-zinc-955 dark:border-white dark:text-white"
-              : "border-transparent text-zinc-400 hover:text-zinc-650"
-          }`}
-        >
-          <span className="flex items-center gap-1.5">
-            가격 정보
-            {isPriceDirty && (
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shadow-sm" title="저장되지 않은 변경사항" />
-            )}
-            {isPriceTabMissing && (
-              <span className="w-2 h-2 rounded-full bg-rose-500 dark:bg-rose-400 animate-pulse shadow-sm border border-rose-300 dark:border-rose-600" title="필수 항목 누락" />
-            )}
-          </span>
-        </button>
-        <button
           onClick={() => handleTabSwitch("logistics")}
           className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer ${
             activeTab === "logistics"
@@ -1832,6 +1838,24 @@ export function ProductOverrideTabs({
               <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shadow-sm" title="저장되지 않은 변경사항" />
             )}
             {isLogisticsTabMissing && (
+              <span className="w-2 h-2 rounded-full bg-rose-500 dark:bg-rose-400 animate-pulse shadow-sm border border-rose-300 dark:border-rose-600" title="필수 항목 누락" />
+            )}
+          </span>
+        </button>
+        <button
+          onClick={() => handleTabSwitch("price")}
+          className={`px-4 py-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer ${
+            activeTab === "price"
+              ? "border-zinc-950 text-zinc-955 dark:border-white dark:text-white"
+              : "border-transparent text-zinc-400 hover:text-zinc-650"
+          }`}
+        >
+          <span className="flex items-center gap-1.5">
+            가격 정보
+            {isPriceDirty && (
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shadow-sm" title="저장되지 않은 변경사항" />
+            )}
+            {isPriceTabMissing && (
               <span className="w-2 h-2 rounded-full bg-rose-500 dark:bg-rose-400 animate-pulse shadow-sm border border-rose-300 dark:border-rose-600" title="필수 항목 누락" />
             )}
           </span>
@@ -3114,19 +3138,76 @@ export function ProductOverrideTabs({
                 <div className="space-y-1">
                   <label className="font-bold text-zinc-600 dark:text-zinc-455 block">가로 (Width, cm)</label>
                   <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.carton_width || 0}</div>
-                  <input type="number" step="0.1" placeholder={product.carton_width?.toString() || "0"} value={ovCartonWidth} onChange={(e) => setOvCartonWidth(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                  <input
+                    type="number"
+                    step="0.1"
+                    placeholder={product.carton_width?.toString() || "0"}
+                    value={ovCartonWidth}
+                    onChange={(e) => {
+                      const nextW = e.target.value;
+                      setOvCartonWidth(nextW);
+                      const w = nextW.trim() !== "" ? parseFloat(nextW) : Number(product.carton_width);
+                      const d = ovCartonDepth.trim() !== "" ? parseFloat(ovCartonDepth) : Number(product.carton_depth);
+                      const h = ovCartonHeight.trim() !== "" ? parseFloat(ovCartonHeight) : Number(product.carton_height);
+                      const cbm = computeCartonCbmFromDimensions(
+                        Number.isFinite(w) ? w : null,
+                        Number.isFinite(d) ? d : null,
+                        Number.isFinite(h) ? h : null
+                      );
+                      setOvCartonCbm(cbm !== null ? cbm.toFixed(5) : "");
+                    }}
+                    className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none"
+                  />
                 </div>
                 {/* Depth */}
                 <div className="space-y-1">
                   <label className="font-bold text-zinc-600 dark:text-zinc-455 block">세로 (Depth, cm)</label>
                   <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.carton_depth || 0}</div>
-                  <input type="number" step="0.1" placeholder={product.carton_depth?.toString() || "0"} value={ovCartonDepth} onChange={(e) => setOvCartonDepth(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                  <input
+                    type="number"
+                    step="0.1"
+                    placeholder={product.carton_depth?.toString() || "0"}
+                    value={ovCartonDepth}
+                    onChange={(e) => {
+                      const nextD = e.target.value;
+                      setOvCartonDepth(nextD);
+                      const w = ovCartonWidth.trim() !== "" ? parseFloat(ovCartonWidth) : Number(product.carton_width);
+                      const d = nextD.trim() !== "" ? parseFloat(nextD) : Number(product.carton_depth);
+                      const h = ovCartonHeight.trim() !== "" ? parseFloat(ovCartonHeight) : Number(product.carton_height);
+                      const cbm = computeCartonCbmFromDimensions(
+                        Number.isFinite(w) ? w : null,
+                        Number.isFinite(d) ? d : null,
+                        Number.isFinite(h) ? h : null
+                      );
+                      setOvCartonCbm(cbm !== null ? cbm.toFixed(5) : "");
+                    }}
+                    className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none"
+                  />
                 </div>
                 {/* Height */}
                 <div className="space-y-1">
                   <label className="font-bold text-zinc-600 dark:text-zinc-455 block">높이 (Height, cm)</label>
                   <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.carton_height || 0}</div>
-                  <input type="number" step="0.1" placeholder={product.carton_height?.toString() || "0"} value={ovCartonHeight} onChange={(e) => setOvCartonHeight(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                  <input
+                    type="number"
+                    step="0.1"
+                    placeholder={product.carton_height?.toString() || "0"}
+                    value={ovCartonHeight}
+                    onChange={(e) => {
+                      const nextH = e.target.value;
+                      setOvCartonHeight(nextH);
+                      const w = ovCartonWidth.trim() !== "" ? parseFloat(ovCartonWidth) : Number(product.carton_width);
+                      const d = ovCartonDepth.trim() !== "" ? parseFloat(ovCartonDepth) : Number(product.carton_depth);
+                      const h = nextH.trim() !== "" ? parseFloat(nextH) : Number(product.carton_height);
+                      const cbm = computeCartonCbmFromDimensions(
+                        Number.isFinite(w) ? w : null,
+                        Number.isFinite(d) ? d : null,
+                        Number.isFinite(h) ? h : null
+                      );
+                      setOvCartonCbm(cbm !== null ? cbm.toFixed(5) : "");
+                    }}
+                    className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none"
+                  />
                 </div>
                 {/* Weight */}
                 <div className="space-y-1">
@@ -3134,11 +3215,11 @@ export function ProductOverrideTabs({
                   <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.carton_weight || 0}</div>
                   <input type="number" step="0.1" placeholder={product.carton_weight?.toString() || "0"} value={ovCartonWeight} onChange={(e) => setOvCartonWeight(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
                 </div>
-                {/* CBM */}
+                {/* CBM (Auto-recalculated from W × D × H / 1,000,000) */}
                 <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">부피 (CBM)</label>
+                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">부피 (CBM, 자동계산)</label>
                   <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.carton_cbm || 0}</div>
-                  <input type="number" step="0.001" placeholder={product.carton_cbm?.toString() || "0"} value={ovCartonCbm} onChange={(e) => setOvCartonCbm(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                  <input type="number" step="0.00001" readOnly placeholder={product.carton_cbm?.toString() || "자동계산"} value={ovCartonCbm} className="w-full rounded border border-zinc-200 bg-zinc-50 p-1.5 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 outline-none font-mono" title="가로 × 세로 × 높이(cm) ÷ 1,000,000 자동 계산" />
                 </div>
               </div>
             </div>
@@ -3248,26 +3329,34 @@ export function ProductOverrideTabs({
                   cartonWeightKg: Number(ovCartonWeight || product.carton_weight) || null,
                   storedCartonCbm: Number(ovCartonCbm || product.carton_cbm) || null,
                 });
-                const crossFieldErrors = logCheck.issues.filter(
-                  (i) => i.code === "CARTON_WEIGHT_LESS_THAN_PACKAGES" || i.code === "INVALID_CARTON_DIMENSIONS" || i.code === "INVALID_CARTON_WEIGHT" || i.code === "INVALID_CARTON_PACK_QTY"
+                const weightWarnings = logCheck.issues.filter(
+                  (i) => i.code === "CARTON_WEIGHT_LESS_THAN_PACKAGES" || i.code === "MISSING_CARTON_WEIGHT" || i.code === "INVALID_CARTON_WEIGHT"
+                );
+                const dimErrors = logCheck.issues.filter(
+                  (i) => i.code === "INVALID_CARTON_DIMENSIONS" || i.code === "INVALID_CARTON_PACK_QTY"
                 );
                 const cbmWarnings = logCheck.issues.filter((i) => i.code === "CARTON_CBM_MISMATCH");
-                if (crossFieldErrors.length === 0 && cbmWarnings.length === 0) return null;
+                if (weightWarnings.length === 0 && dimErrors.length === 0 && cbmWarnings.length === 0) return null;
                 return (
                   <div className="space-y-2">
-                    {crossFieldErrors.length > 0 && (
+                    {dimErrors.length > 0 && (
                       <div className="p-3.5 rounded-lg border border-red-300 dark:border-red-900 bg-red-50/80 dark:bg-red-950/30 text-xs text-red-800 dark:text-red-200 space-y-1">
                         <div className="font-bold text-red-900 dark:text-red-100">
-                          🚨 물류 데이터 교차 검증 오류 (Trading 운영 원가 확정 차단 · Catalog 용적 기준 임시 추정만 허용)
+                          🚨 카톤 규격 오류 (용적 계산 불가)
                         </div>
-                        {crossFieldErrors.map((err, i) => (
-                          <p key={i} className="text-[11px] leading-relaxed">
-                            • {err.message}
-                          </p>
+                        {dimErrors.map((err, i) => (
+                          <p key={i} className="text-[11px] leading-relaxed">• {err.message}</p>
                         ))}
-                        <p className="text-[10px] text-red-600 dark:text-red-300">
-                          * 시스템은 제품 데이터를 임의로 수정하지 않습니다. 위 2. 패키지 규격 또는 3. 마스터 카톤 규격에서 값을 확인·수정해 주세요.
-                        </p>
+                      </div>
+                    )}
+                    {weightWarnings.length > 0 && (
+                      <div className="p-3.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                        <div className="font-bold text-amber-950 dark:text-amber-100">
+                          ⚠️ 물류 중량 경고 (용적 기준 추정 가능 · 저장/확정 차단 없음 · 물리 하중 미검증)
+                        </div>
+                        {weightWarnings.map((w, i) => (
+                          <p key={i} className="text-[11px] leading-relaxed">• {w.message}</p>
+                        ))}
                       </div>
                     )}
                     {cbmWarnings.length > 0 && (
@@ -4341,10 +4430,10 @@ export function ProductOverrideTabs({
           </div>
           <button
             onClick={handleSaveClick}
-            disabled={isPending}
+            disabled={isSaving}
             className="rounded bg-zinc-950 px-6 py-2.5 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 transition-colors shadow-md cursor-pointer flex items-center gap-1.5"
           >
-            {isPending ? "저장 중..." : "변경사항 저장"}
+            {isSaving ? "저장 중..." : "변경사항 저장"}
           </button>
         </div>
       )}

@@ -4,7 +4,7 @@
  * Contract Version: 1.0.0
  */
 
-export const LANDED_COST_CONTRACT_VERSION = "1.1.0" as const;
+export const LANDED_COST_CONTRACT_VERSION = "1.2.0" as const;
 
 export type ShippingMethodId = "OCEAN_FCL" | "EXPRESS_TWODAY";
 export type ContainerType = "20FT" | "40FT" | "40HQ";
