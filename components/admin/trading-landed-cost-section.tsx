@@ -17,6 +17,7 @@ import {
   computeOperationalCostConfirmationPreview,
   type OperationalConfirmationMethod,
 } from "@/lib/landed-cost-v1/trading-simulator-helpers";
+import { TradingCanonicalLogisticsCard } from "@/components/admin/trading-canonical-logistics-card";
 
 interface TradingLandedCostSectionProps {
   productId: string;
@@ -310,6 +311,14 @@ export function TradingLandedCostSection({
             )}
           </p>
         </div>
+      )}
+
+      {/* Shared Canonical Catalog Logistics (KSN-LC-002-R2 Item 1) */}
+      {data.canonicalLogistics && (
+        <TradingCanonicalLogisticsCard
+          productId={productId}
+          initialLogistics={data.canonicalLogistics}
+        />
       )}
 
       {/* Section 13: Four Separate Cost Cards (A, B, C, D) */}

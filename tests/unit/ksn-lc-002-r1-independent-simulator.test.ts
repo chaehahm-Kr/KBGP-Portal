@@ -177,12 +177,12 @@ describe("KSN-LC-002-R1 Independent Pricing Simulator", () => {
     });
     const prov = evaluateProvisionalStatus(res);
     expect(prov.isProvisional).toBe(true);
-    expect(prov.blocksOperationalConfirmation).toBe(true);
-    // Contract v1.1.0: volume-only provisional preview is available while operational confirmation stays blocked
-    expect(res.eligibleForOperationalConfirmation).toBe(false);
-    expect(res.provisionalBreakdown).not.toBeNull();
-    expect(res.provisionalBreakdown?.importQuantity).toBe(47360);
-    expect(res.provisionalBreakdown?.totalLogisticsCostUsd).toBe(9000);
+    // Owner R2 policy: CBM-based estimates with weight/payload warnings are eligible for explicit confirmation
+    expect(prov.blocksOperationalConfirmation).toBe(false);
+    expect(res.eligibleForOperationalConfirmation).toBe(true);
+    expect(res.breakdown).not.toBeNull();
+    expect(res.breakdown?.importQuantity).toBe(47360);
+    expect(res.breakdown?.totalLogisticsCostUsd).toBe(9000);
   });
 
   it("retains manual partial Planned Import Quantity separately from Max Capacity", () => {

@@ -99,7 +99,7 @@ describe("KSN-LC-002 Pricing Simulator & Trading Operational Cost Integration", 
     expect(pricing.recommendedSrpUsd).toBe(21.5);
   });
 
-  it("21B: blocks CABW-001 carton weight inconsistency (598g x 20 = 11.96kg > 10kg)", () => {
+  it("21B: warns on CABW-001 carton weight inconsistency (598g x 20 = 11.96kg > 10kg) while permitting CBM estimate per Owner R2 policy", () => {
     const settings = makeQaSettings();
     const res = calculateOceanFclLandedCost({
       fobUnitCostUsd: 4.8,
@@ -114,8 +114,10 @@ describe("KSN-LC-002 Pricing Simulator & Trading Operational Cost Integration", 
       globalSettings: settings,
       purpose: "SIMULATED_SCENARIO",
     });
-    expect(res.isReady).toBe(false);
-    expect(res.issues.some((i) => i.code === "CARTON_WEIGHT_LESS_THAN_PACKAGES")).toBe(true);
+    expect(res.isReady).toBe(true);
+    expect(res.isProvisional).toBe(true);
+    expect(res.eligibleForOperationalConfirmation).toBe(true);
+    expect(res.issues.some((i) => i.code === "CARTON_WEIGHT_LESS_THAN_PACKAGES" && i.severity === "WARNING")).toBe(true);
   });
 
   it("21D: handles partial FCL full-container allocation, over-capacity block, and multi-container opt-in", () => {

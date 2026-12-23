@@ -19,6 +19,8 @@ import {
   calculateTargetMarginPricing,
   computeLandedCostInputsFingerprint,
   resolveEffectiveTargetMargins,
+  resolveCanonicalProductLogistics,
+  type CanonicalLogisticsSnapshot,
   type ContainerType,
   type GlobalImportCostSettings,
   type LandedCostCalculationResult,
@@ -62,22 +64,8 @@ async function verifyCostWriteAuthorization(userId: string): Promise<{ roles: st
 }
 
 function extractProductLogistics(product: any): ProductLogisticsInput {
-  const num = (v: any): number | null => {
-    if (v === null || v === undefined || v === "") return null;
-    const n = Number(v);
-    return Number.isFinite(n) ? n : null;
-  };
-  return {
-    packageWidthCm: num(product.package_width),
-    packageDepthCm: num(product.package_depth),
-    packageHeightCm: num(product.package_height),
-    packageWeightG: num(product.package_weight),
-    cartonPackQty: num(product.carton_pack_qty),
-    cartonWidthCm: num(product.carton_width),
-    cartonDepthCm: num(product.carton_depth),
-    cartonHeightCm: num(product.carton_height),
-    cartonWeightKg: num(product.carton_weight),
-  };
+  // KSN-LC-002-R2: Use Agent 1's canonical logistics resolver (admin_overrides ?? master)
+  return resolveCanonicalProductLogistics(product).effective;
 }
 
 // ============================================================================
@@ -355,6 +343,7 @@ export interface TradingLandedCostManagementData {
   globalSettings: GlobalImportCostSettings;
   productFobUsd: number | null;
   productLogistics: ProductLogisticsInput;
+  canonicalLogistics: CanonicalLogisticsSnapshot;
   catalogEstimateRecord: ProductLandedCostEstimateRecord | null;
   catalogResolved: {
     costUsd: number | null;
@@ -493,7 +482,8 @@ export async function getTradingLandedCostManagementDataAction(
     product.price_usd_fob !== null && product.price_usd_fob !== undefined && Number(product.price_usd_fob) > 0
       ? Number(product.price_usd_fob)
       : null;
-  const logistics = extractProductLogistics(product);
+  const canonicalLogistics = resolveCanonicalProductLogistics(product);
+  const logistics = canonicalLogistics.effective;
   const globalSettings = settingsRes.settings;
   const overrides = catalogRes.record?.overrides || {};
 
@@ -593,6 +583,7 @@ export async function getTradingLandedCostManagementDataAction(
     globalSettings,
     productFobUsd: fobUsd,
     productLogistics: logistics,
+    canonicalLogistics,
     catalogEstimateRecord: catalogRes.record,
     catalogResolved: resolveCatalogEstimateCost(catalogRes.record, catalogRes.legacyManualCostUsd),
     liveAutoEstimate,
