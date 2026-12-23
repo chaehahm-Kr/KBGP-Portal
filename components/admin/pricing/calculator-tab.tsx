@@ -25,6 +25,7 @@ import {
   type ShippingMethodId,
 } from "@/lib/landed-cost-v1";
 import { OceanFclSimulatorPanel } from "./ocean-fcl-simulator-panel";
+import type { EditableSimulationSnapshot } from "@/lib/landed-cost-v1/simulator-snapshot";
 
 interface Props {
   activeSubTab: "calculator" | "landed_cost"; 
@@ -34,11 +35,12 @@ interface Props {
   products: any[];
   globalImportSettings?: GlobalImportCostSettings;
   onRefreshGlobalImportSettings?: () => void;
+  initialProductIdFromUrl?: string | null;
   initialFormToLoad?: any | null;
   onSaveSuccess: (newCalc: any) => void;
 }
 
-export function CalculatorTab({ activeSubTab, presets, scenarios, settings: initialSettings, products, globalImportSettings, initialFormToLoad, onSaveSuccess }: Props) {
+export function CalculatorTab({ activeSubTab, presets, scenarios, settings: initialSettings, products, globalImportSettings, initialProductIdFromUrl, initialFormToLoad, onSaveSuccess }: Props) {
   // -----------------------------------------------------------------------------
   // [기본값 설정] 분석모드: 목표가 역산, 채널: Offline B2B, 단위: USD, 세부목표: 15%, 소매마진: 50%
   // -----------------------------------------------------------------------------
@@ -57,7 +59,7 @@ export function CalculatorTab({ activeSubTab, presets, scenarios, settings: init
   const [supplierPriceKRWStr, setSupplierPriceKRWStr] = useState<string>("4988"); 
 
   const [supplierUnitPrice, setSupplierUnitPrice] = useState<number>(3.50); 
-  const [selectedProductId, setSelectedProductId] = useState<string>("");
+  const [selectedProductId, setSelectedProductId] = useState<string>(initialProductIdFromUrl || "");
   const [selectedPresetId, setSelectedPresetId] = useState<string>(presets[0]?.id || "legacy");
   
   // B2B 요율 조율
@@ -110,12 +112,14 @@ export function CalculatorTab({ activeSubTab, presets, scenarios, settings: init
   const [oceanContainerType, setOceanContainerType] = useState<ContainerType>(
     globalImportSettings?.defaultContainerType || "40HQ"
   );
+  const [latestEditableSnapshot, setLatestEditableSnapshot] = useState<EditableSimulationSnapshot | null>(null);
   const [lastSavedCalcId, setLastSavedCalcId] = useState<string | null>(null);
 
   const handleOceanResultChange = useCallback(
-    (res: SharedLandedCostResult | null, ct: ContainerType) => {
+    (res: SharedLandedCostResult | null, ct: ContainerType, snap: EditableSimulationSnapshot) => {
       setOceanResult(res);
       setOceanContainerType(ct);
+      setLatestEditableSnapshot(snap);
     },
     []
   );
@@ -730,7 +734,14 @@ export function CalculatorTab({ activeSubTab, presets, scenarios, settings: init
       landedCostPerUnit: activeSharedResult?.isReady && activeSharedResult.breakdown ? activeSharedResult.breakdown.landedCostPerUnitUsd : calculatedLandedCostPerUnit,
       shippingMethod,
       containerType: shippingMethod === "OCEAN_FCL" ? oceanContainerType : null,
-      landedCostV1Snapshot: activeSharedResult || null,
+      landedCostV1Snapshot: activeSharedResult
+        ? {
+            ...activeSharedResult,
+            editableSnapshot: latestEditableSnapshot,
+          }
+        : latestEditableSnapshot
+        ? { editableSnapshot: latestEditableSnapshot }
+        : null,
       settingsVersionUsed: globalImportSettings?.version ?? null,
       appliedScenarioSnapshot: extractScenarioMaps(),
       calculatedResults: presetCalcResult,
@@ -1196,11 +1207,18 @@ export function CalculatorTab({ activeSubTab, presets, scenarios, settings: init
               shippingMethod={shippingMethod}
               onShippingMethodChange={setShippingMethod}
               globalSettings={globalImportSettings}
-              selectedProduct={products.find((p) => p.id === selectedProductId) || null}
+              products={products}
+              selectedProductId={selectedProductId}
+              onSelectProductId={setSelectedProductId}
               fobUnitCostUsd={brandCostUSD}
+              onSyncFobToCalculator={(fob) => {
+                setSupplierUnitPrice(fob);
+                setSupplierPriceUSDStr(fob.toFixed(2));
+              }}
               expressResult={expressV1Result}
               expressQuoteSourceLabel={shippingCostEntryType === "manual" ? "Manual Quote" : "TwoDay API"}
               expressQuoteDate={twodayLookupAt ? twodayLookupAt.slice(0, 10) : exchangeRateDate}
+              savedFormToRestore={initialFormToLoad}
               onOceanResultChange={handleOceanResultChange}
               onRequestSaveModal={() => setShowSaveModal(true)}
               lastSavedCalculationId={lastSavedCalcId}

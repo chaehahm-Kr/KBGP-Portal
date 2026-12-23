@@ -731,7 +731,7 @@ export async function getProductsList() {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("products")
-    .select("id, name, letusto_sku, manufacture_sku, price_usd_fob, package_width, package_depth, package_height, package_weight, carton_pack_qty, carton_width, carton_depth, carton_height, carton_weight, trading_status, selection_status")
+    .select("id, name, letusto_sku, manufacture_sku, price_usd_fob, package_width, package_depth, package_height, package_weight, carton_pack_qty, carton_width, carton_depth, carton_height, carton_weight, trading_status, selection_status, trading_wholesale_price, trading_srp_price, trading_map_price, estimated_retail_price")
     .eq("status", "registered");
 
   if (error) {

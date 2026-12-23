@@ -181,7 +181,7 @@ export function calculateOceanFclLandedCost(
     issues.push(...capacity.issues);
   }
 
-  // 4. Resolve Import Quantity (Explicit Override vs Auto Container Capacity)
+  // 4. Resolve Import Quantity (Explicit Override vs Auto Container Capacity — including provisional volume-only capacity)
   const explicitQty =
     scenOv.importQuantity !== null && scenOv.importQuantity !== undefined
       ? { value: scenOv.importQuantity, source: "SCENARIO_OVERRIDE" as ValueSource }
@@ -189,10 +189,14 @@ export function calculateOceanFclLandedCost(
       ? { value: prodOv.importQuantity, source: "PRODUCT_OVERRIDE" as ValueSource }
       : null;
 
+  const hasUsableCapacityUnits = Boolean(
+    capacity && capacity.estimatedUnits !== null && capacity.estimatedUnits > 0
+  );
+
   const resolvedQuantity: ResolvedInputTrace<number | null> = explicitQty
     ? explicitQty
     : {
-        value: capacity?.isValid && capacity.estimatedUnits ? capacity.estimatedUnits : null,
+        value: hasUsableCapacityUnits ? capacity!.estimatedUnits! : null,
         source: "GLOBAL_DEFAULT",
       };
 
@@ -206,22 +210,23 @@ export function calculateOceanFclLandedCost(
         message: `수입 수량(${resolvedQuantity.value})은 1 이상의 정수여야 합니다.`,
         remediationTarget: "PRODUCT_OVERRIDE",
       });
-    } else if (capacity?.isValid && capacity.estimatedUnits && capacity.estimatedUnits > 0) {
-      if (resolvedQuantity.value > capacity.estimatedUnits) {
+    } else if (hasUsableCapacityUnits) {
+      const maxSingleUnits = capacity!.estimatedUnits!;
+      if (resolvedQuantity.value > maxSingleUnits) {
         if (input.allowMultiContainer) {
-          containerCount = Math.ceil(resolvedQuantity.value / capacity.estimatedUnits);
+          containerCount = Math.ceil(resolvedQuantity.value / maxSingleUnits);
           assumptions.push(
-            `Multi-container allocation: ${resolvedQuantity.value.toLocaleString()} units exceeds 1× ${resolvedContainerType.value} (${capacity.estimatedUnits.toLocaleString()} units); allocated ${containerCount} full containers.`
+            `Multi-container allocation: ${resolvedQuantity.value.toLocaleString()} units exceeds 1× ${resolvedContainerType.value} (${maxSingleUnits.toLocaleString()} units); allocated ${containerCount} full containers.`
           );
         } else {
           issues.push({
             code: "OVER_CONTAINER_CAPACITY",
             severity: "ERROR",
             field: "importQuantity",
-            message: `지정된 수입 수량(${resolvedQuantity.value.toLocaleString()}개)이 ${resolvedContainerType.value} 1대 최대 적재 가능 수량(${capacity.estimatedUnits.toLocaleString()}개)을 초과합니다. 수량을 조정하거나 멀티 컨테이너 시뮬레이션을 사용해 주세요.`,
+            message: `지정된 수입 수량(${resolvedQuantity.value.toLocaleString()}개)이 ${resolvedContainerType.value} 1대 최대 적재 가능 수량(${maxSingleUnits.toLocaleString()}개)을 초과합니다. 수량을 조정하거나 멀티 컨테이너 시뮬레이션을 사용해 주세요.`,
             details: {
               requestedQuantity: resolvedQuantity.value,
-              maxSingleContainerUnits: capacity.estimatedUnits,
+              maxSingleContainerUnits: maxSingleUnits,
               containerType: resolvedContainerType.value,
             },
             remediationTarget: "PRODUCT_OVERRIDE",
@@ -229,19 +234,66 @@ export function calculateOceanFclLandedCost(
         }
       } else {
         containerCount = 1;
-        if (resolvedQuantity.value < capacity.estimatedUnits) {
+        if (resolvedQuantity.value < maxSingleUnits) {
           assumptions.push(
-            `Partial FCL load (${resolvedQuantity.value.toLocaleString()} / ${capacity.estimatedUnits.toLocaleString()} max units): full 1× ${resolvedContainerType.value} container logistics cost is allocated to the selected quantity.`
+            `Partial FCL load (${resolvedQuantity.value.toLocaleString()} / ${maxSingleUnits.toLocaleString()} max units): full 1× ${resolvedContainerType.value} container logistics cost is allocated to the selected quantity.`
           );
         }
       }
-    } else if (explicitQty && resolvedQuantity.value > 0) {
-      // Even when logistics has errors, containerCount stays null because capacity is not verified
+    } else {
       containerCount = null;
     }
   }
 
+  // Helper to compute authoritative arithmetic breakdown
+  const computeBreakdown = (qty: number, fob: number, freightPerContainer: number, cCount: number) => {
+    const totalProductCostUsd = fob * qty;
+    const totalLogisticsCostUsd = freightPerContainer * cCount;
+    const estimatedCustomsValueUsd =
+      settings.dutyEstimationBasis === "CIF_ESTIMATE"
+        ? totalProductCostUsd + totalLogisticsCostUsd
+        : totalProductCostUsd;
+    const estimatedDutyTotalUsd = estimatedCustomsValueUsd * (resolvedDutyRate.value / 100);
+    const otherImportCostTotalUsd = resolvedOtherCost.value;
+    const totalImportCostUsd = totalLogisticsCostUsd + estimatedDutyTotalUsd + otherImportCostTotalUsd;
+
+    const logisticsPerUnitUsd = totalLogisticsCostUsd / qty;
+    const dutyPerUnitUsd = estimatedDutyTotalUsd / qty;
+    const otherImportCostPerUnitUsd = otherImportCostTotalUsd / qty;
+    const importCostPerUnitUsd = totalImportCostUsd / qty;
+    const landedCostPerUnitUsd = fob + importCostPerUnitUsd;
+
+    return {
+      importQuantity: qty,
+      fobUnitCostUsd: roundTo(fob, MONETARY_PRECISION.UNIT_COST_DECIMALS),
+      totalProductCostUsd: roundTo(totalProductCostUsd, 2),
+      estimatedCustomsValueUsd: roundTo(estimatedCustomsValueUsd, 2),
+      totalLogisticsCostUsd: roundTo(totalLogisticsCostUsd, 2),
+      estimatedDutyTotalUsd: roundTo(estimatedDutyTotalUsd, 2),
+      otherImportCostTotalUsd: roundTo(otherImportCostTotalUsd, 2),
+      totalImportCostUsd: roundTo(totalImportCostUsd, 2),
+      logisticsPerUnitUsd: roundTo(logisticsPerUnitUsd, MONETARY_PRECISION.UNIT_COST_DECIMALS),
+      dutyPerUnitUsd: roundTo(dutyPerUnitUsd, MONETARY_PRECISION.UNIT_COST_DECIMALS),
+      otherImportCostPerUnitUsd: roundTo(otherImportCostPerUnitUsd, MONETARY_PRECISION.UNIT_COST_DECIMALS),
+      importCostPerUnitUsd: roundTo(importCostPerUnitUsd, MONETARY_PRECISION.UNIT_COST_DECIMALS),
+      landedCostPerUnitUsd: roundTo(landedCostPerUnitUsd, MONETARY_PRECISION.UNIT_COST_DECIMALS),
+    };
+  };
+
+  // Distinguish weight-only blocking errors (eligible for provisional volume-only catalog preview)
+  // from non-weight blocking errors (missing FOB, missing freight, invalid volume, over-capacity, etc.)
+  const WEIGHT_ONLY_ERROR_CODES = new Set([
+    "MISSING_CARTON_WEIGHT",
+    "INVALID_CARTON_WEIGHT",
+    "CARTON_WEIGHT_LESS_THAN_PACKAGES",
+    "INVALID_PACKAGE_WEIGHT",
+    "INVALID_MAX_PAYLOAD",
+  ]);
+  const nonWeightBlockingErrors = issues.filter(
+    (i) => i.severity === "ERROR" && !WEIGHT_ONLY_ERROR_CODES.has(i.code)
+  );
   const hasBlockingError = issues.some((i) => i.severity === "ERROR");
+
   if (
     hasBlockingError ||
     !fobValid ||
@@ -249,12 +301,34 @@ export function calculateOceanFclLandedCost(
     !resolvedQuantity.value ||
     !containerCount
   ) {
+    // Allow provisional volume-only breakdown ONLY when all non-weight inputs (FOB, freight, volume, qty) are valid
+    const canComputeProvisional =
+      nonWeightBlockingErrors.length === 0 &&
+      fobValid &&
+      Boolean(resolvedFreight?.value) &&
+      Boolean(resolvedQuantity.value) &&
+      Boolean(containerCount) &&
+      Boolean(capacity?.isProvisional);
+
+    const provisionalBreakdown = canComputeProvisional
+      ? computeBreakdown(resolvedQuantity.value!, fobRaw!, resolvedFreight!.value!, containerCount!)
+      : null;
+
+    if (canComputeProvisional) {
+      assumptions.push(
+        "Provisional Volume-Only Estimate: carton/package weight inconsistency or missing weight prevents verified capacity; operational Trading confirmation is blocked until resolved."
+      );
+    }
+
     return {
       contractVersion: LANDED_COST_CONTRACT_VERSION,
       purpose,
       shippingMethod: "OCEAN_FCL",
       currency: "USD",
       isReady: false,
+      isProvisional: Boolean(capacity?.isProvisional || canComputeProvisional),
+      eligibleForOperationalConfirmation: false,
+      provisionalReason: capacity?.provisionalReason || null,
       calculatedAt,
       settingsVersion: settings.version,
       dutyEstimationBasis: settings.dutyEstimationBasis,
@@ -272,27 +346,13 @@ export function calculateOceanFclLandedCost(
       capacity,
       containerCount,
       breakdown: null,
+      provisionalBreakdown,
     };
   }
 
   // 5. Authoritative Ocean FCL Arithmetic (preserve full precision internally)
-  const qty = resolvedQuantity.value;
-  const fob = fobRaw!;
-  const totalProductCostUsd = fob * qty;
-  const totalLogisticsCostUsd = resolvedFreight.value * containerCount;
-  const estimatedCustomsValueUsd =
-    settings.dutyEstimationBasis === "CIF_ESTIMATE"
-      ? totalProductCostUsd + totalLogisticsCostUsd
-      : totalProductCostUsd;
-  const estimatedDutyTotalUsd = estimatedCustomsValueUsd * (resolvedDutyRate.value / 100);
-  const otherImportCostTotalUsd = resolvedOtherCost.value;
-  const totalImportCostUsd = totalLogisticsCostUsd + estimatedDutyTotalUsd + otherImportCostTotalUsd;
-
-  const logisticsPerUnitUsd = totalLogisticsCostUsd / qty;
-  const dutyPerUnitUsd = estimatedDutyTotalUsd / qty;
-  const otherImportCostPerUnitUsd = otherImportCostTotalUsd / qty;
-  const importCostPerUnitUsd = totalImportCostUsd / qty;
-  const landedCostPerUnitUsd = fob + importCostPerUnitUsd;
+  const breakdown = computeBreakdown(resolvedQuantity.value, fobRaw!, resolvedFreight.value, containerCount);
+  const isProvisional = Boolean(capacity?.isProvisional);
 
   return {
     contractVersion: LANDED_COST_CONTRACT_VERSION,
@@ -300,13 +360,16 @@ export function calculateOceanFclLandedCost(
     shippingMethod: "OCEAN_FCL",
     currency: "USD",
     isReady: true,
+    isProvisional,
+    eligibleForOperationalConfirmation: !isProvisional,
+    provisionalReason: capacity?.provisionalReason || null,
     calculatedAt,
     settingsVersion: settings.version,
     dutyEstimationBasis: settings.dutyEstimationBasis,
     assumptions,
     issues,
     resolvedInputs: {
-      fobUnitCostUsd: { value: fob, source: "PRODUCT_MASTER" },
+      fobUnitCostUsd: { value: fobRaw!, source: "PRODUCT_MASTER" },
       containerType: resolvedContainerType,
       dutyRatePct: resolvedDutyRate,
       logisticsCostPerContainerUsd: resolvedFreight,
@@ -316,21 +379,8 @@ export function calculateOceanFclLandedCost(
     },
     capacity,
     containerCount,
-    breakdown: {
-      importQuantity: qty,
-      fobUnitCostUsd: roundTo(fob, MONETARY_PRECISION.UNIT_COST_DECIMALS),
-      totalProductCostUsd: roundTo(totalProductCostUsd, 2),
-      estimatedCustomsValueUsd: roundTo(estimatedCustomsValueUsd, 2),
-      totalLogisticsCostUsd: roundTo(totalLogisticsCostUsd, 2),
-      estimatedDutyTotalUsd: roundTo(estimatedDutyTotalUsd, 2),
-      otherImportCostTotalUsd: roundTo(otherImportCostTotalUsd, 2),
-      totalImportCostUsd: roundTo(totalImportCostUsd, 2),
-      logisticsPerUnitUsd: roundTo(logisticsPerUnitUsd, MONETARY_PRECISION.UNIT_COST_DECIMALS),
-      dutyPerUnitUsd: roundTo(dutyPerUnitUsd, MONETARY_PRECISION.UNIT_COST_DECIMALS),
-      otherImportCostPerUnitUsd: roundTo(otherImportCostPerUnitUsd, MONETARY_PRECISION.UNIT_COST_DECIMALS),
-      importCostPerUnitUsd: roundTo(importCostPerUnitUsd, MONETARY_PRECISION.UNIT_COST_DECIMALS),
-      landedCostPerUnitUsd: roundTo(landedCostPerUnitUsd, MONETARY_PRECISION.UNIT_COST_DECIMALS),
-    },
+    breakdown,
+    provisionalBreakdown: null,
   };
 }
 
@@ -422,6 +472,9 @@ export function calculateExpressLandedCost(
       shippingMethod: "EXPRESS_TWODAY",
       currency: "USD",
       isReady: false,
+      isProvisional: false,
+      eligibleForOperationalConfirmation: false,
+      provisionalReason: null,
       calculatedAt,
       settingsVersion: settings.version,
       dutyEstimationBasis: settings.dutyEstimationBasis,
@@ -439,6 +492,7 @@ export function calculateExpressLandedCost(
       capacity: null,
       containerCount: null,
       breakdown: null,
+      provisionalBreakdown: null,
     };
   }
 
@@ -465,6 +519,9 @@ export function calculateExpressLandedCost(
     shippingMethod: "EXPRESS_TWODAY",
     currency: "USD",
     isReady: true,
+    isProvisional: false,
+    eligibleForOperationalConfirmation: true,
+    provisionalReason: null,
     calculatedAt,
     settingsVersion: settings.version,
     dutyEstimationBasis: settings.dutyEstimationBasis,
@@ -499,6 +556,7 @@ export function calculateExpressLandedCost(
       importCostPerUnitUsd: roundTo(importCostPerUnitUsd, MONETARY_PRECISION.UNIT_COST_DECIMALS),
       landedCostPerUnitUsd: roundTo(landedCostPerUnitUsd, MONETARY_PRECISION.UNIT_COST_DECIMALS),
     },
+    provisionalBreakdown: null,
   };
 }
 
