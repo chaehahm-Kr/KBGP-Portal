@@ -56,27 +56,23 @@ describe("KSN-LC-001-R1: Catalog Provisional Capacity, Planned Qty & Operational
     });
 
     expect(res.contractVersion).toBe(LANDED_COST_CONTRACT_VERSION);
-    // Operational confirmation MUST stay blocked!
-    expect(res.isReady).toBe(false);
-    expect(res.breakdown).toBeNull();
-    expect(res.eligibleForOperationalConfirmation).toBe(false);
-
-    // Provisional volume-only capacity MUST be computed: floor(68 / 0.02871) = 2,368 cartons * 20 = 47,360 units
+    // R2 Policy: weight inconsistency is WARNING-only (provisional volume-only capacity; does not block explicit confirmation)
+    expect(res.isReady).toBe(true);
     expect(res.isProvisional).toBe(true);
+    expect(res.eligibleForOperationalConfirmation).toBe(true);
     expect(res.capacity?.capacityStatus).toBe("PROVISIONAL_VOLUME_ONLY");
     expect(res.capacity?.limitingFactor).toBe("VOLUME_ONLY_WEIGHT_INVALID");
     expect(res.capacity?.estimatedCartons).toBe(2368);
     expect(res.capacity?.estimatedUnits).toBe(47360);
     expect(res.capacity?.estimatedTotalWeightKg).toBeNull();
-    expect(res.issues.some((i) => i.code === "CARTON_WEIGHT_LESS_THAN_PACKAGES")).toBe(true);
+    expect(res.issues.some((i) => i.code === "CARTON_WEIGHT_LESS_THAN_PACKAGES" && i.severity === "WARNING")).toBe(true);
 
-    // Provisional breakdown for Catalog preview:
-    // $9,000 / 47,360 = $0.190033... -> $0.1900, duty = $4.80 * 0.15 = $0.72, landed = $5.7100
-    expect(res.provisionalBreakdown).not.toBeNull();
-    expect(res.provisionalBreakdown?.importQuantity).toBe(47360);
-    expect(res.provisionalBreakdown?.dutyPerUnitUsd).toBe(0.72);
-    expect(res.provisionalBreakdown?.logisticsPerUnitUsd).toBeCloseTo(0.19, 4);
-    expect(res.provisionalBreakdown?.landedCostPerUnitUsd).toBeCloseTo(5.71, 4);
+    // Breakdown uses volume-only capacity ($9,000 / 47,360 = $0.1900 + $0.72 duty -> $5.7100)
+    expect(res.breakdown).not.toBeNull();
+    expect(res.breakdown?.importQuantity).toBe(47360);
+    expect(res.breakdown?.dutyPerUnitUsd).toBe(0.72);
+    expect(res.breakdown?.logisticsPerUnitUsd).toBeCloseTo(0.19, 4);
+    expect(res.breakdown?.landedCostPerUnitUsd).toBeCloseTo(5.71, 4);
 
     // Effective freight source is PRODUCT_OVERRIDE ($9,000) while Global 40HQ remains null
     expect(res.resolvedInputs.logisticsCostPerContainerUsd?.value).toBe(9000);
@@ -127,7 +123,7 @@ describe("KSN-LC-001-R1: Catalog Provisional Capacity, Planned Qty & Operational
     });
     expect(res.isReady).toBe(true);
     expect(res.isProvisional).toBe(true);
-    expect(res.eligibleForOperationalConfirmation).toBe(false);
+    expect(res.eligibleForOperationalConfirmation).toBe(true);
     expect(res.capacity?.capacityStatus).toBe("PROVISIONAL_VOLUME_ONLY");
     expect(res.capacity?.limitingFactor).toBe("VOLUME_ONLY_PAYLOAD_UNCONFIGURED");
     expect(res.breakdown?.landedCostPerUnitUsd).toBe(6.02);

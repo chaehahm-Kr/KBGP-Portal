@@ -121,35 +121,35 @@ export function validateProductLogistics(input: ProductLogisticsInput): {
     });
   }
 
-  // 4. Master Carton Gross Weight
+  // 4. Master Carton Gross Weight (WARNING only in R2: weight/payload issues do not block CBM planning or explicit confirmation)
   if (cartonWeightKg === null || cartonWeightKg === undefined) {
     issues.push({
       code: "MISSING_CARTON_WEIGHT",
-      severity: "ERROR",
+      severity: "WARNING",
       field: "cartonWeightKg",
-      message: "마스터 카톤 총중량(Master Carton Gross Weight, kg)이 입력되지 않았습니다.",
+      message: "마스터 카톤 총중량(kg)이 미입력 상태입니다. 용적(CBM) 기준 임시 추정만 가능하며 물리적 하중 검증은 완료되지 않았습니다.",
       remediationTarget: "LOGISTICS_TAB",
     });
   } else if (!Number.isFinite(cartonWeightKg) || cartonWeightKg <= 0) {
     issues.push({
       code: "INVALID_CARTON_WEIGHT",
-      severity: "ERROR",
+      severity: "WARNING",
       field: "cartonWeightKg",
-      message: `마스터 카톤 총중량(${cartonWeightKg}kg)은 0보다 큰 값이어야 합니다.`,
+      message: `마스터 카톤 총중량(${cartonWeightKg}kg)이 유효하지 않아 용적(CBM) 기준 임시 추정만 적용됩니다.`,
       remediationTarget: "LOGISTICS_TAB",
     });
   }
 
-  // 5. Critical Cross-Field Check: Carton Gross Weight >= Combined Package Weight (CABW-001)
+  // 5. Cross-Field Check: Carton Gross Weight >= Combined Package Weight (CABW-001 -> WARNING in R2)
   let combinedPackageWeightKg: number | null = null;
   if (isPositiveFinite(packageWeightG) && isPositiveFinite(packQty)) {
     combinedPackageWeightKg = (packageWeightG * packQty) / 1000;
     if (isPositiveFinite(cartonWeightKg) && cartonWeightKg + 1e-6 < combinedPackageWeightKg) {
       issues.push({
         code: "CARTON_WEIGHT_LESS_THAN_PACKAGES",
-        severity: "ERROR",
+        severity: "WARNING",
         field: "cartonWeightKg",
-        message: `물류 데이터 불일치: 등록된 마스터 카톤 총중량(${roundTo(cartonWeightKg, 2)}kg)이 단품 패키지 합산 중량(${roundTo(combinedPackageWeightKg, 2)}kg = ${packageWeightG}g × ${packQty}개)보다 가볍습니다. Logistics 탭에서 패키지 무게, 입수 수량, 또는 카톤 총중량을 확인·수정해 주세요.`,
+        message: `물류 중량 경고: 등록된 마스터 카톤 총중량(${roundTo(cartonWeightKg, 2)}kg)이 단품 패키지 합산 중량(${roundTo(combinedPackageWeightKg, 2)}kg = ${packageWeightG}g × ${packQty}개)보다 가볍습니다. 물리적 하중 검증이 불가하므로 용적(CBM) 기준 임시 추정으로 계산됩니다.`,
         details: {
           registeredCartonWeightKg: roundTo(cartonWeightKg, 3),
           combinedPackageWeightKg: roundTo(combinedPackageWeightKg, 3),
@@ -283,7 +283,7 @@ export function calculateContainerCapacity(
   ]);
 
   const hasVolumeError = issues.some((i) => i.severity === "ERROR" && VOLUME_BLOCKING_CODES.has(i.code));
-  const hasWeightError = issues.some((i) => i.severity === "ERROR" && WEIGHT_ERROR_CODES.has(i.code));
+  const hasWeightIssue = issues.some((i) => WEIGHT_ERROR_CODES.has(i.code));
 
   if (
     hasVolumeError ||
@@ -324,16 +324,15 @@ export function calculateContainerCapacity(
   let isProvisional = false;
   let provisionalReason: string | null = null;
 
-  if (hasWeightError) {
-    // Provisional volume-only estimate: volume is valid, but carton/package weight is missing or inconsistent.
-    // Never labeled as verified capacity and blocks Trading operational confirmation.
+  if (hasWeightIssue) {
+    // R2 Policy: weight/payload issues emit WARNING and compute volume-only capacity (never presented as verified physical payload capacity).
     estimatedCartons = volumeLimitedCartons;
     limitingFactor = "VOLUME_ONLY_WEIGHT_INVALID";
     isProvisional = true;
-    const weightIssue = issues.find((i) => i.severity === "ERROR" && WEIGHT_ERROR_CODES.has(i.code));
+    const weightIssue = issues.find((i) => WEIGHT_ERROR_CODES.has(i.code));
     provisionalReason =
       weightIssue?.message ||
-      "카톤/패키지 중량 데이터가 누락되거나 불일치하여 용적(CBM) 기준 임시 추정치로 산출되었습니다.";
+      "카톤/패키지 중량 경고로 인해 용적(CBM) 기준 임시 적재량으로 산출되었습니다(물리적 하중 미검증).";
   } else if (isPositiveFinite(containerConfig.maxPayloadKg) && isPositiveFinite(logistics.cartonWeightKg)) {
     weightLimitedCartons = Math.floor(containerConfig.maxPayloadKg / logistics.cartonWeightKg + 1e-9);
     estimatedCartons = Math.min(volumeLimitedCartons, weightLimitedCartons);
@@ -348,7 +347,7 @@ export function calculateContainerCapacity(
     estimatedCartons = volumeLimitedCartons;
     limitingFactor = "VOLUME_ONLY_PAYLOAD_UNCONFIGURED";
     isProvisional = true;
-    provisionalReason = `${containerConfig.containerType} 최대 적재 중량(Max Payload kg)이 미설정되어 용적(CBM) 기준 임시 추정치로 산출되었습니다.`;
+    provisionalReason = `${containerConfig.containerType} 최대 적재 중량(Max Payload kg)이 미설정되어 용적(CBM) 기준으로 산출되었습니다(물리적 하중 미검증).`;
     issues.push({
       code: "CONTAINER_MAX_PAYLOAD_NOT_CONFIGURED",
       severity: "WARNING",
@@ -370,7 +369,7 @@ export function calculateContainerCapacity(
 
   const estimatedUnits = estimatedCartons * logistics.cartonPackQty;
   const estimatedTotalWeightKg =
-    !hasWeightError && isPositiveFinite(logistics.cartonWeightKg)
+    !hasWeightIssue && isPositiveFinite(logistics.cartonWeightKg)
       ? roundTo(estimatedCartons * logistics.cartonWeightKg, 2)
       : null;
   const estimatedTotalCbm = roundTo(estimatedCartons * baseValidation.derivedCartonCbm, 3);
