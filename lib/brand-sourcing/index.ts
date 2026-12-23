@@ -9,4 +9,5 @@ export * from "./naver-seller-parser";
 export * from "./adapters";
 export * from "./enrichment/website-enricher";
 export * from "./service";
+export * from "./candidate-overview-edit";
 export * from "./data-access";

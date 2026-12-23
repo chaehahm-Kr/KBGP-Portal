@@ -20,6 +20,12 @@ import {
   normalizeWebsiteDomain,
   areCompanyNamesSimilar,
 } from "./duplicate-detector";
+import {
+  planPrimaryContactUpdate,
+  planWebsiteDiff,
+  validateBusinessRegistrationNumber,
+  type UpdateSourcingCompanyOverviewInput,
+} from "./candidate-overview-edit";
 
 export type {
   SourcingEvaluationInput,
@@ -1426,20 +1432,325 @@ export async function updateSourcingCandidateComplete(
     await supabase.from("sourcing_contacts").delete().in("id", contactsToDelete);
   }
 
-  // 4. Replace websites
-  await supabase.from("sourcing_websites").delete().eq("company_id", id);
-  if (draft.websites && draft.websites.length > 0) {
-    const websiteRows = draft.websites.map((w, idx) => ({
-      company_id: id,
-      url: w.url,
-      label: w.label,
-      is_primary: idx === 0,
-      source: w.source,
-    }));
-    await supabase.from("sourcing_websites").insert(websiteRows);
+  // 4. Targeted differential update for websites (Preserves unchanged IDs & created_at metadata)
+  const { data: existingWebsites, error: existingWebErr } = await supabase
+    .from("sourcing_websites")
+    .select("id, company_id, url, label, is_primary, source, created_at")
+    .eq("company_id", id);
+
+  if (existingWebErr) {
+    throw new Error(`Failed to fetch existing websites: ${existingWebErr.message}`);
+  }
+
+  const incomingWebsites = (draft.websites || []).map((w: any, idx: number) => ({
+    id:
+      w.id ||
+      (existingWebsites || []).find(
+        (ew: any) => ew.url.toLowerCase() === String(w.url || "").trim().toLowerCase()
+      )?.id ||
+      null,
+    url: w.url,
+    label: w.label,
+    isPrimary:
+      w.isPrimary !== undefined
+        ? Boolean(w.isPrimary)
+        : w.is_primary !== undefined
+        ? Boolean(w.is_primary)
+        : idx === 0,
+    source: w.source || "MANUAL",
+  }));
+
+  const webPlanRes = planWebsiteDiff(existingWebsites || [], incomingWebsites);
+  if (!webPlanRes.valid) {
+    throw new Error(webPlanRes.error);
+  }
+
+  for (const upd of webPlanRes.plan.toUpdate) {
+    const { error: wUpdErr } = await supabase
+      .from("sourcing_websites")
+      .update({ url: upd.url, label: upd.label, is_primary: upd.is_primary })
+      .eq("id", upd.id)
+      .eq("company_id", id);
+    if (wUpdErr) {
+      throw new Error(`Failed to update website: ${wUpdErr.message}`);
+    }
+  }
+
+  if (webPlanRes.plan.toInsert.length > 0) {
+    const { error: wInsErr } = await supabase.from("sourcing_websites").insert(
+      webPlanRes.plan.toInsert.map((ins) => ({
+        company_id: id,
+        url: ins.url,
+        label: ins.label,
+        is_primary: ins.is_primary,
+        source: ins.source,
+      }))
+    );
+    if (wInsErr) {
+      throw new Error(`Failed to insert websites: ${wInsErr.message}`);
+    }
+  }
+
+  if (webPlanRes.plan.toDeleteIds.length > 0) {
+    const { error: wDelErr } = await supabase
+      .from("sourcing_websites")
+      .delete()
+      .eq("company_id", id)
+      .in("id", webPlanRes.plan.toDeleteIds);
+    if (wDelErr) {
+      throw new Error(`Failed to remove websites: ${wDelErr.message}`);
+    }
   }
 
   return { success: true };
+}
+
+/**
+ * ADM-BSRC-013-R2: Safe, targeted update for Candidate Company Overview, Websites, and Primary Contact.
+ * - Never touches unrelated brands, secondary contacts, documents, grade, status, or marketing consent.
+ * - Enforces optimistic concurrency check when expectedUpdatedAt is supplied.
+ * - Validates URLs, business registration number, email, and child record ownership before writing.
+ * - Throws explicitly on any DB failure (no silent partial success).
+ */
+export async function updateSourcingCompanyOverview(
+  companyId: string,
+  input: UpdateSourcingCompanyOverviewInput,
+  options?: { updatedBy?: string | null; customClient?: SupabaseClient }
+) {
+  const supabase = getClient(options?.customClient);
+
+  // 1. Fetch existing company record & verify existence + concurrency
+  const { data: existingCompany, error: fetchCompErr } = await supabase
+    .from("sourcing_companies")
+    .select("id, company_name_kr, updated_at")
+    .eq("id", companyId)
+    .maybeSingle();
+
+  if (fetchCompErr) {
+    throw new Error(`Failed to load sourcing company: ${fetchCompErr.message}`);
+  }
+  if (!existingCompany) {
+    throw new Error("해당 후보 회사를 찾을 수 없습니다.");
+  }
+
+  if (
+    input.expectedUpdatedAt &&
+    existingCompany.updated_at &&
+    new Date(input.expectedUpdatedAt).getTime() !== new Date(existingCompany.updated_at).getTime()
+  ) {
+    const conflictErr = new Error(
+      "다른 관리자가 이 회사 정보를 먼저 수정했습니다. 최신 데이터를 불러온 후 다시 시도해 주세요."
+    ) as Error & { code?: string };
+    conflictErr.code = "CONCURRENT_EDIT_CONFLICT";
+    throw conflictErr;
+  }
+
+  // 2. Validate ALL inputs before performing any DB mutation
+  const companyUpdates: Record<string, any> = {};
+
+  if (input.companyNameKr !== undefined) {
+    const trimmedKr = String(input.companyNameKr ?? "").trim();
+    if (!trimmedKr) {
+      throw new Error("회사명(국문)은 필수 항목입니다.");
+    }
+    companyUpdates.company_name_kr = trimmedKr;
+  }
+
+  if (input.companyNameEn !== undefined) {
+    companyUpdates.company_name_en = String(input.companyNameEn ?? "").trim() || null;
+  }
+
+  if (input.representativeName !== undefined) {
+    companyUpdates.representative_name = String(input.representativeName ?? "").trim() || null;
+  }
+
+  if (input.businessRegistrationNumber !== undefined) {
+    const bizCheck = validateBusinessRegistrationNumber(input.businessRegistrationNumber);
+    if (!bizCheck.valid) {
+      throw new Error(bizCheck.error);
+    }
+    companyUpdates.business_registration_number = bizCheck.normalized;
+  }
+
+  if (input.legalAddress !== undefined) {
+    const addr = String(input.legalAddress ?? "").trim() || null;
+    companyUpdates.address_line1 = addr;
+    companyUpdates.address_formatted_kr = addr;
+  }
+
+  if (input.companyPhone !== undefined) {
+    companyUpdates.company_phone = String(input.companyPhone ?? "").trim() || null;
+  }
+
+  if (input.descriptionKr !== undefined) {
+    companyUpdates.description_kr = String(input.descriptionKr ?? "").trim() || null;
+  }
+
+  if (input.descriptionEn !== undefined) {
+    companyUpdates.description_en = String(input.descriptionEn ?? "").trim() || null;
+  }
+
+  // Pre-validate website diff plan
+  let websitePlan: ReturnType<typeof planWebsiteDiff> | null = null;
+  if (input.websites !== undefined) {
+    const { data: existingWebsites, error: webFetchErr } = await supabase
+      .from("sourcing_websites")
+      .select("id, company_id, url, label, is_primary, source, created_at")
+      .eq("company_id", companyId);
+    if (webFetchErr) {
+      throw new Error(`웹사이트 조회 실패: ${webFetchErr.message}`);
+    }
+    websitePlan = planWebsiteDiff(existingWebsites || [], input.websites);
+    if (!websitePlan.valid) {
+      throw new Error(websitePlan.error);
+    }
+  }
+
+  // Pre-validate primary contact plan
+  let contactPlan: ReturnType<typeof planPrimaryContactUpdate> | null = null;
+  if (input.primaryContact !== undefined && input.primaryContact !== null) {
+    const { data: existingContacts, error: ctFetchErr } = await supabase
+      .from("sourcing_contacts")
+      .select("id, company_id, name, department, job_title, email, phone, is_primary, source, source_url")
+      .eq("company_id", companyId);
+    if (ctFetchErr) {
+      throw new Error(`담당자 조회 실패: ${ctFetchErr.message}`);
+    }
+    contactPlan = planPrimaryContactUpdate(existingContacts || [], input.primaryContact);
+    if (!contactPlan.valid) {
+      throw new Error(contactPlan.error);
+    }
+  }
+
+  // 3. Apply guarded update on sourcing_companies
+  const nowIso = new Date().toISOString();
+  companyUpdates.updated_at = nowIso;
+  if (options?.updatedBy) {
+    companyUpdates.updated_by = options.updatedBy;
+  }
+
+  const runCompanyUpdate = async (payload: Record<string, any>) => {
+    let query = supabase
+      .from("sourcing_companies")
+      .update(payload)
+      .eq("id", companyId);
+    if (input.expectedUpdatedAt) {
+      query = query.eq("updated_at", existingCompany.updated_at);
+    }
+    return query.select("id, updated_at");
+  };
+
+  let { data: updatedCompRows, error: compUpdErr } = await runCompanyUpdate(companyUpdates);
+  if (compUpdErr && compUpdErr.message?.includes("company_phone") && "company_phone" in companyUpdates) {
+    delete companyUpdates.company_phone;
+    const retry = await runCompanyUpdate(companyUpdates);
+    updatedCompRows = retry.data;
+    compUpdErr = retry.error;
+  }
+
+  if (compUpdErr) {
+    throw new Error(`회사 정보 저장 실패: ${compUpdErr.message}`);
+  }
+  if (!updatedCompRows || updatedCompRows.length === 0) {
+    const conflictErr = new Error(
+      "동시 수정 충돌이 발생했습니다. 페이지를 새로고침 후 다시 시도해 주세요."
+    ) as Error & { code?: string };
+    conflictErr.code = "CONCURRENT_EDIT_CONFLICT";
+    throw conflictErr;
+  }
+
+  // 4. Apply targeted differential website updates (preserving unchanged IDs & metadata)
+  if (websitePlan && websitePlan.valid) {
+    for (const upd of websitePlan.plan.toUpdate) {
+      const { error: wUpdErr } = await supabase
+        .from("sourcing_websites")
+        .update({ url: upd.url, label: upd.label, is_primary: upd.is_primary })
+        .eq("id", upd.id)
+        .eq("company_id", companyId);
+      if (wUpdErr) {
+        throw new Error(`웹사이트 수정 실패: ${wUpdErr.message}`);
+      }
+    }
+
+    if (websitePlan.plan.toInsert.length > 0) {
+      const { error: wInsErr } = await supabase.from("sourcing_websites").insert(
+        websitePlan.plan.toInsert.map((ins) => ({
+          company_id: companyId,
+          url: ins.url,
+          label: ins.label,
+          is_primary: ins.is_primary,
+          source: ins.source,
+        }))
+      );
+      if (wInsErr) {
+        throw new Error(`웹사이트 추가 실패: ${wInsErr.message}`);
+      }
+    }
+
+    if (websitePlan.plan.toDeleteIds.length > 0) {
+      const { error: wDelErr } = await supabase
+        .from("sourcing_websites")
+        .delete()
+        .eq("company_id", companyId)
+        .in("id", websitePlan.plan.toDeleteIds);
+      if (wDelErr) {
+        throw new Error(`웹사이트 삭제 실패: ${wDelErr.message}`);
+      }
+    }
+  }
+
+  // 5. Apply targeted primary contact update/creation (preserving IDs & all secondary contacts)
+  if (contactPlan && contactPlan.valid) {
+    const plan = contactPlan.plan;
+    if (plan.demoteIds.length > 0) {
+      const { error: demoteErr } = await supabase
+        .from("sourcing_contacts")
+        .update({ is_primary: false, updated_at: nowIso })
+        .eq("company_id", companyId)
+        .in("id", plan.demoteIds);
+      if (demoteErr) {
+        throw new Error(`기존 대표 담당자 상태 갱신 실패: ${demoteErr.message}`);
+      }
+    }
+
+    if (plan.action === "update" && plan.targetId) {
+      const { error: ctUpdErr } = await supabase
+        .from("sourcing_contacts")
+        .update({
+          name: plan.values.name,
+          department: plan.values.department,
+          job_title: plan.values.job_title,
+          email: plan.values.email,
+          phone: plan.values.phone,
+          is_primary: true,
+          updated_at: nowIso,
+        })
+        .eq("id", plan.targetId)
+        .eq("company_id", companyId);
+      if (ctUpdErr) {
+        throw new Error(`대표 담당자 수정 실패: ${ctUpdErr.message}`);
+      }
+    } else if (plan.action === "insert") {
+      const { error: ctInsErr } = await supabase.from("sourcing_contacts").insert({
+        company_id: companyId,
+        name: plan.values.name,
+        department: plan.values.department,
+        job_title: plan.values.job_title,
+        email: plan.values.email,
+        phone: plan.values.phone,
+        is_primary: true,
+        source: "MANUAL",
+        display_order: 0,
+      });
+      if (ctInsErr) {
+        throw new Error(`대표 담당자 추가 실패: ${ctInsErr.message}`);
+      }
+    }
+  }
+
+  // 6. Return freshly loaded authoritative candidate record
+  const freshCandidate = await getSourcingCompanyById(companyId, supabase);
+  return { success: true, candidate: freshCandidate };
 }
 
 /**

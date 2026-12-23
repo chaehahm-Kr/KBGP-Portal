@@ -61,6 +61,8 @@ interface StaffMemberOption {
   email: string;
 }
 
+import { CandidateOverviewCard } from "./candidate-overview-card";
+
 interface BrandMarketingViewProps {
   initialStaff: StaffMemberOption[];
   initialCandidates: any[];
@@ -68,6 +70,7 @@ interface BrandMarketingViewProps {
   initialTab?: "import" | "list" | "campaigns" | "results" | "resources";
   initialCompanyId?: string | null;
   initialView?: "campaigns" | "library" | "footer" | "suppression";
+  canEditBrand?: boolean;
 }
 
 function formatFileSize(bytes?: number | null): string {
@@ -112,6 +115,7 @@ export default function BrandMarketingView({
   initialTab = "import",
   initialCompanyId,
   initialView = "campaigns",
+  canEditBrand = true,
 }: BrandMarketingViewProps) {
   const searchParams = useSearchParams();
   const tabParam = searchParams?.get("tab");
@@ -256,6 +260,7 @@ export default function BrandMarketingView({
   const [drawerErrorMessage, setDrawerErrorMessage] = useState<string | null>(null);
   const [drawerAddress, setDrawerAddress] = useState<string>("");
   const [drawerCompanyPhone, setDrawerCompanyPhone] = useState<string>("");
+  const [isOverviewDirty, setIsOverviewDirty] = useState<boolean>(false);
   const [drawerNewCategoryInput, setDrawerNewCategoryInput] = useState<string>("");
 
   // Drawer Contacts and Brands management state (ADM-BSRC-013)
@@ -688,11 +693,22 @@ export default function BrandMarketingView({
   };
 
   // --------------------------------------------------------------------------
+  const handleCloseDetailDrawer = () => {
+    if (isOverviewDirty) {
+      const ok = window.confirm("저장되지 않은 회사 정보 변경사항이 있습니다. 창을 닫으시겠습니까?");
+      if (!ok) return;
+    }
+    setIsOverviewDirty(false);
+    setSelectedCandidateId(null);
+    setSelectedCandidateDetail(null);
+  };
+
   // OPEN DETAIL DRAWER
   // --------------------------------------------------------------------------
   const handleOpenDetail = async (id: string) => {
     setSelectedCandidateId(id);
     setIsDetailLoading(true);
+    setIsOverviewDirty(false);
     setDetailEditSuccess(null);
     setShowAddContactForm(false);
     setEditingContactIdx(null);
@@ -3186,7 +3202,9 @@ export default function BrandMarketingView({
                   ) : (
                     candidates.map((c) => {
                       const primaryContact = c.sourcing_contacts?.find((ct: any) => ct.is_primary) || c.sourcing_contacts?.[0];
-                      const primaryWeb = c.sourcing_websites?.[0]?.url;
+                      const primaryWeb =
+                        c.sourcing_websites?.find((ws: any) => ws.is_primary)?.url ||
+                        c.sourcing_websites?.[0]?.url;
 
                       // Extract unique categories across company payload and all brands
                       const allCategories = Array.from(
@@ -4364,10 +4382,8 @@ export default function BrandMarketingView({
                 )}
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedCandidateId(null);
-                    setSelectedCandidateDetail(null);
-                  }}
+                  data-testid="drawer-close-button"
+                  onClick={handleCloseDetailDrawer}
                   className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 text-lg cursor-pointer"
                 >
                   ✕
@@ -4391,209 +4407,38 @@ export default function BrandMarketingView({
                   </div>
                 )}
 
-                {/* 1) TOP CARD — Company Overview (Requirement 4 & ADD11) */}
-                {(() => {
-                  const activeContacts = drawerContacts.length > 0 ? drawerContacts : (selectedCandidateDetail.sourcing_contacts || []);
-                  const primaryContact =
-                    activeContacts.find((ct: any) => Boolean(ct.is_primary ?? ct.isPrimary)) ||
-                    activeContacts[0];
-                  const otherContacts = activeContacts.filter(
-                    (ct: any) => ct !== primaryContact
-                  );
-
-                  const primaryWebObj =
-                    selectedCandidateDetail.sourcing_websites?.find((ws: any) => ws.is_primary) ||
-                    selectedCandidateDetail.sourcing_websites?.[0];
-                  const primaryWeb = primaryWebObj?.url?.trim() || "";
-                  const otherWebsites = (selectedCandidateDetail.sourcing_websites || []).filter(
-                    (ws: any) => ws !== primaryWebObj
-                  );
-
-                  return (
-                    <div className="p-4 rounded-lg bg-zinc-50 dark:bg-zinc-850/60 border border-zinc-200 dark:border-zinc-800 space-y-4">
-                      {/* Top Row: Company Name & Badges */}
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                            Company Overview
-                          </span>
-                          <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100 mt-0.5">
-                            {selectedCandidateDetail.company_name_kr}
-                          </h3>
-                          {selectedCandidateDetail.company_name_en && (
-                            <p className="text-xs text-zinc-500 font-medium">
-                              {selectedCandidateDetail.company_name_en}
-                            </p>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <div className="flex items-center gap-1 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded px-2 py-0.5 shadow-2xs">
-                            <span className="text-[10px] text-zinc-400 font-semibold">Grade:</span>
-                            <select
-                              aria-label="Candidate Grade"
-                              value={selectedCandidateDetail.grade || "UNRATED"}
-                              onChange={(e) => handleInlineGradeChange(selectedCandidateDetail.id, e.target.value as any)}
-                              className="text-xs font-bold bg-transparent text-zinc-900 dark:text-zinc-100 cursor-pointer focus:outline-none"
-                            >
-                              <option value="A">Grade A</option>
-                              <option value="B">Grade B</option>
-                              <option value="C">Grade C</option>
-                              <option value="UNRATED">UNRATED</option>
-                            </select>
-                          </div>
-                          {renderStatusBadge(selectedCandidateDetail.status)}
-                        </div>
-                      </div>
-
-                      {/* Prominent Website Card with Full URL & Open Website Button */}
-                      <div className="p-3 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <span className="text-[10px] uppercase font-bold text-zinc-400 block mb-0.5">
-                            Official Website (공식 웹사이트)
-                          </span>
-                          {primaryWeb ? (
-                            <a
-                              href={primaryWeb.startsWith("http") ? primaryWeb : `https://${primaryWeb}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-xs text-blue-600 dark:text-blue-400 font-mono font-medium underline break-all hover:text-blue-800"
-                            >
-                              {primaryWeb}
-                            </a>
-                          ) : (
-                            <span className="text-zinc-400 text-xs">-</span>
-                          )}
-                        </div>
-                        {primaryWeb && (
-                          <a
-                            href={primaryWeb.startsWith("http") ? primaryWeb : `https://${primaryWeb}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded transition-colors inline-flex items-center gap-1 shrink-0"
-                          >
-                            <span>Open Website</span>
-                            <span>↗</span>
-                          </a>
-                        )}
-                      </div>
-
-                      {/* Company Info Grid (ADM-BSRC-013-R1: Editable Address & Company Phone) */}
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-zinc-200/80 dark:border-zinc-800 text-xs">
-                        {/* Legal Company Address (Editable, Requirement 1A) */}
-                        <div className="md:col-span-2">
-                          <label className="text-zinc-400 font-semibold block text-[11px] mb-1">
-                            Legal Address (법인/사업장 주소)
-                          </label>
-                          <input
-                            type="text"
-                            value={drawerAddress}
-                            onChange={(e) => setDrawerAddress(e.target.value)}
-                            placeholder="예: 서울특별시 강남구 도산대로 123"
-                            className="w-full px-2.5 py-1.5 text-xs rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:ring-1 focus:ring-blue-500"
-                          />
-                        </div>
-
-                        {/* Representative & Business Number */}
-                        <div>
-                          <span className="text-zinc-400 font-semibold block text-[11px]">Representative (대표자)</span>
-                          <span className="text-zinc-800 dark:text-zinc-200 font-medium">
-                            {selectedCandidateDetail.representative_name || "-"}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-zinc-400 font-semibold block text-[11px]">Business Registration # (사업자등록번호)</span>
-                          <span className="text-zinc-800 dark:text-zinc-200 font-medium">
-                            {selectedCandidateDetail.business_registration_number || selectedCandidateDetail.business_number || "-"}
-                          </span>
-                        </div>
-
-                        {/* Company Phone (Editable Company-level phone, Requirement 1B & 1C) */}
-                        <div>
-                          <label className="text-zinc-400 font-semibold block text-[11px] mb-1">
-                            Company Phone (대표 전화번호)
-                          </label>
-                          <input
-                            type="text"
-                            value={drawerCompanyPhone}
-                            onChange={(e) => setDrawerCompanyPhone(e.target.value)}
-                            placeholder="예: 02-1234-5678, 1588-0000"
-                            className="w-full px-2.5 py-1.5 text-xs rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:ring-1 focus:ring-blue-500"
-                          />
-                          <span className="text-[10px] text-zinc-400 mt-0.5 block">법인/대표 번호 (담당자 개인 연락처와 별개 관리)</span>
-                        </div>
-
-                        {/* Primary Contact Person (Distinct, Requirement 1C) */}
-                        <div>
-                          <span className="text-zinc-400 font-semibold block text-[11px]">Primary Contact Person (대표 담당자)</span>
-                          <span className="text-zinc-800 dark:text-zinc-200 font-medium">
-                            {primaryContact?.name || "-"}
-                            {primaryContact?.job_title && (
-                              <span className="text-zinc-400 font-normal ml-1">({primaryContact.job_title})</span>
-                            )}
-                            {primaryContact?.department && (
-                              <span className="text-zinc-400 font-normal ml-1">/ {primaryContact.department}</span>
-                            )}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-zinc-400 font-semibold block text-[11px]">Primary Contact Email (담당자 이메일)</span>
-                          {primaryContact?.email ? (
-                            <a
-                              href={`mailto:${primaryContact.email}`}
-                              className="text-blue-600 dark:text-blue-400 underline font-medium font-mono text-xs"
-                            >
-                              {primaryContact.email}
-                            </a>
-                          ) : (
-                            <span className="text-zinc-400">-</span>
-                          )}
-                        </div>
-                        <div>
-                          <span className="text-zinc-400 font-semibold block text-[11px]">Primary Contact Phone (담당자 전화번호)</span>
-                          {(primaryContact?.phone || primaryContact?.mobile) ? (
-                            <a
-                              href={`tel:${primaryContact.phone || primaryContact.mobile}`}
-                              className="text-zinc-800 dark:text-zinc-200 font-medium font-mono text-xs hover:underline"
-                            >
-                              {primaryContact.phone || primaryContact.mobile}
-                            </a>
-                          ) : (
-                            <span className="text-zinc-400">-</span>
-                          )}
-                          <span className="text-[10px] text-zinc-400 mt-0.5 block">(아래 담당자 관리 섹션에서 수정)</span>
-                        </div>
-
-                        {/* Additional Websites if present */}
-                        {otherWebsites.length > 0 && (
-                          <div className="md:col-span-2 pt-1 border-t border-zinc-200/60 dark:border-zinc-800/80">
-                            <span className="text-zinc-400 font-semibold block text-[11px] mb-1">Additional Websites</span>
-                            <div className="flex flex-wrap gap-2">
-                              {otherWebsites.map((ws: any, wsIdx: number) => {
-                                const rawUrl = ws.url?.trim() || "";
-                                const displayUrl = rawUrl.startsWith("http") ? rawUrl : `https://${rawUrl}`;
-                                return (
-                                  <a
-                                    key={wsIdx}
-                                    href={displayUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-blue-600 dark:text-blue-400 hover:underline"
-                                  >
-                                    <span>🌐 {ws.label || "Website"}</span>
-                                    <span className="text-zinc-400 text-[10px]">↗</span>
-                                  </a>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })()}
+                {/* 1) TOP CARD — Company Overview (ADM-BSRC-013-R2: Complete Editable Overview, Websites & Primary Contact) */}
+                <CandidateOverviewCard
+                  candidate={selectedCandidateDetail}
+                  activeContacts={
+                    drawerContacts.length > 0
+                      ? drawerContacts
+                      : selectedCandidateDetail.sourcing_contacts || []
+                  }
+                  canEdit={canEditBrand}
+                  renderStatusBadge={renderStatusBadge}
+                  onGradeChange={handleInlineGradeChange}
+                  onSaved={(freshCandidate) => {
+                    setSelectedCandidateDetail(freshCandidate);
+                    setDrawerAddress(freshCandidate.address_formatted_kr || freshCandidate.address_line1 || "");
+                    setDrawerCompanyPhone(freshCandidate.company_phone || "");
+                    setDrawerContacts(freshCandidate.sourcing_contacts || []);
+                    setDrawerBrands(freshCandidate.sourcing_brands || []);
+                    refreshBrandList();
+                  }}
+                  onReloadCandidate={() => handleOpenDetail(selectedCandidateDetail.id)}
+                  onJumpToContacts={() => {
+                    const el = document.getElementById("candidate-contacts-section");
+                    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}
+                  onDirtyChange={setIsOverviewDirty}
+                />
 
                 {/* 2) DEDICATED CONTACTS MANAGEMENT SECTION (ADM-BSRC-013) */}
-                <div className="space-y-3 p-4 rounded-lg bg-zinc-50 dark:bg-zinc-850/40 border border-zinc-200 dark:border-zinc-800">
+                <div
+                  id="candidate-contacts-section"
+                  className="space-y-3 p-4 rounded-lg bg-zinc-50 dark:bg-zinc-850/40 border border-zinc-200 dark:border-zinc-800"
+                >
                   <div className="flex items-center justify-between">
                     <div>
                       <h4 className="font-bold text-zinc-900 dark:text-zinc-100 text-sm flex items-center gap-2">

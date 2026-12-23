@@ -22,7 +22,9 @@ import {
   listSourcingCompanies,
   getSourcingCompaniesByIds,
   updateSourcingCandidateComplete,
+  updateSourcingCompanyOverview,
   updateSourcingEvaluation,
+  type UpdateSourcingCompanyOverviewInput,
   deleteSourcingCandidate,
   archiveSourcingCandidate,
   bulkArchiveSourcingCompanies,
@@ -330,6 +332,49 @@ export async function updateSourcingCandidateAction(
     return {
       success: false,
       error: err.message || "Failed to update sourcing candidate",
+    };
+  }
+}
+
+/**
+ * ADM-BSRC-013-R2: Safe targeted update for Candidate Company Overview, Websites, and Primary Contact.
+ * Enforces Brand Staff 'edit' permission server-side and preserves all unrelated brands, secondary contacts,
+ * documents, marketing consent, and evaluation status.
+ */
+export async function updateSourcingCompanyOverviewAction(
+  companyId: string,
+  input: UpdateSourcingCompanyOverviewInput
+): Promise<{
+  success: boolean;
+  candidate?: any;
+  conflict?: boolean;
+  error?: string;
+}> {
+  try {
+    const staff = await requireBrandStaffPermission("edit");
+
+    if (!companyId) {
+      return { success: false, error: "Company ID is required" };
+    }
+
+    const result = await updateSourcingCompanyOverview(companyId, input, {
+      updatedBy: staff.session?.userId || staff.staffId,
+    });
+
+    try {
+      revalidatePath("/admin/brand-marketing");
+    } catch {}
+
+    return {
+      success: true,
+      candidate: result.candidate,
+    };
+  } catch (err: any) {
+    console.error("[updateSourcingCompanyOverviewAction] Update failed:", err);
+    return {
+      success: false,
+      conflict: err?.code === "CONCURRENT_EDIT_CONFLICT",
+      error: err?.message || "회사 정보 저장 중 오류가 발생했습니다.",
     };
   }
 }

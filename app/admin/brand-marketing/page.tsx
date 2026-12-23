@@ -25,6 +25,11 @@ export default async function BrandMarketingPage({ searchParams }: BrandMarketin
     staff.hasPermission("applications", "view") ||
     staff.hasPermission("products", "view");
 
+  const canEditBrand =
+    staff.isSuperAdmin ||
+    staff.hasPermission("applications", "edit") ||
+    staff.hasPermission("products", "edit");
+
   if (!canAccessBrand) {
     redirect("/admin?error=unauthorized");
   }
@@ -75,6 +80,7 @@ export default async function BrandMarketingPage({ searchParams }: BrandMarketin
           initialTab={initialTab}
           initialCompanyId={initialCompanyId}
           initialView={initialView}
+          canEditBrand={canEditBrand}
         />
       </Suspense>
     </div>
