@@ -30,6 +30,7 @@ import { HubBadgesCard } from "@/components/admin/hub-badges-card";
 import { TradingLandedCostSection } from "@/components/admin/trading-landed-cost-section";
 import type { TradingLandedCostManagementData } from "@/lib/landed-cost-v1/trading-simulator-actions";
 import { RetailerShortDescriptionCard } from "@/components/admin/retailer-short-description-card";
+import { TradingArchiveSafetyModal, TradingRestoreModal } from "@/components/admin/trading-archive-modal";
 import {
   INVENTORY_ADJUSTMENT_REASONS,
   DEFAULT_INVENTORY_ADJUSTMENT_REASON,
@@ -75,6 +76,9 @@ interface ResolvedTradingProduct {
   sales_status?: string;
   trading_status: string;
   retailer_visibility: string;
+  trading_archived_at?: string | null;
+  trading_archive_reason?: string | null;
+  trading_archive_version?: number;
   category_code: string | null;
   category_full_path: string;
   registration_status?: string;
@@ -602,6 +606,13 @@ export function TradingProductDetail({
   const [editCostReason, setEditCostReason] = useState("");
   const [costOverrideError, setCostOverrideError] = useState("");
   const [isCostSubmitting, setIsCostSubmitting] = useState(false);
+
+  // Archive / Restore State
+  const [archivedAt, setArchivedAt] = useState<string | null>(product.trading_archived_at ?? null);
+  const [archiveReason, setArchiveReason] = useState<string | null>(product.trading_archive_reason ?? null);
+  const [archiveVersion, setArchiveVersion] = useState<number>(product.trading_archive_version ?? 1);
+  const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
+  const [isRestoreModalOpen, setIsRestoreModalOpen] = useState(false);
 
   // Operational Status & Visibility Management State
   const [currentTradingStatus, setCurrentTradingStatus] = useState<string>(product.trading_status || "inactive");
@@ -1506,7 +1517,24 @@ export function TradingProductDetail({
         </div>
 
         {/* Global Action Header Links */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {archivedAt ? (
+            <button
+              type="button"
+              onClick={() => setIsRestoreModalOpen(true)}
+              className="px-3.5 py-1.5 text-xs font-bold rounded-lg border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors cursor-pointer"
+            >
+              보관 복원 (Restore)
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setIsArchiveModalOpen(true)}
+              className="px-3.5 py-1.5 text-xs font-bold rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors cursor-pointer"
+            >
+              제품 보관 (Archive)
+            </button>
+          )}
           <a
             href={`https://portal.kselecthub.com/products/${product.id}`}
             target="_blank"
@@ -1523,6 +1551,27 @@ export function TradingProductDetail({
           </Link>
         </div>
       </div>
+
+      {/* Archived Banner */}
+      {archivedAt && (
+        <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5 text-xs">
+            <div className="font-bold text-amber-900 dark:text-amber-200">
+              이 제품은 보관(Archived) 상태입니다 ({new Date(archivedAt).toLocaleString()})
+            </div>
+            <div className="text-amber-800 dark:text-amber-300">
+              사유: {archiveReason || "—"} · Retailer Hub 신규 주문에서 자동 제외되며, 기존 주문 및 이력은 보존됩니다.
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsRestoreModalOpen(true)}
+            className="px-3.5 py-1.5 text-xs font-bold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer shadow-xs"
+          >
+            복원하기
+          </button>
+        </div>
+      )}
 
       {/* 1. PERSISTENT COMPACT HEADER & PRODUCT IDENTITY */}
       <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
@@ -3286,6 +3335,45 @@ export function TradingProductDetail({
           </div>
         </div>
       )}
+
+      {/* ARCHIVE & RESTORE MODALS */}
+      <TradingArchiveSafetyModal
+        open={isArchiveModalOpen}
+        productIds={[product.id]}
+        onClose={() => setIsArchiveModalOpen(false)}
+        onCompleted={({ archivedIds, archivedAt: nextArchivedAt, reason }) => {
+          if (archivedIds.includes(product.id)) {
+            setArchivedAt(nextArchivedAt);
+            setArchiveReason(reason);
+            setArchiveVersion((v) => v + 1);
+            setCurrentVisibility("hidden");
+          }
+          setIsArchiveModalOpen(false);
+          router.refresh();
+        }}
+      />
+
+      <TradingRestoreModal
+        open={isRestoreModalOpen}
+        product={{
+          id: product.id,
+          name: product.display_name || product.name,
+          letusto_sku: product.letusto_sku,
+          manufacture_sku: product.manufacture_sku,
+          trading_archived_at: archivedAt,
+          trading_archive_reason: archiveReason,
+          trading_archive_version: archiveVersion,
+        }}
+        onClose={() => setIsRestoreModalOpen(false)}
+        onRestored={({ archiveVersion: nextVersion }) => {
+          setArchivedAt(null);
+          setArchiveReason(null);
+          setArchiveVersion(nextVersion);
+          setCurrentVisibility("hidden");
+          setIsRestoreModalOpen(false);
+          router.refresh();
+        }}
+      />
     </div>
   );
 }

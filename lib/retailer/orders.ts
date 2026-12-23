@@ -601,7 +601,8 @@ export async function submitRetailerOrder(
 
     // 4. Fetch Real Products from Product Master & Validate
     const productIds = payload.items.map((i) => i.productId);
-    const { data: dbProducts, error: prodErr } = await adminClient
+    let dbProducts: any[] | null = null;
+    const { data: dbProductsPrimary, error: prodErr } = await adminClient
       .from("products")
       .select(`
         id,
@@ -616,6 +617,7 @@ export async function submitRetailerOrder(
         selection_status,
         trading_status,
         retailer_visibility,
+        trading_archived_at,
         trading_pricing_active,
         trading_wholesale_price,
         trading_promo_wholesale_price,
@@ -647,8 +649,60 @@ export async function submitRetailerOrder(
       `)
       .in("id", productIds);
 
-    if (prodErr || !dbProducts) {
-      return { success: false, error: "Failed to validate order products." };
+    if (prodErr || !dbProductsPrimary) {
+      // Fallback if trading_archived_at column is not yet present in schema cache
+      const { data: fallbackProducts, error: fallbackProdErr } = await adminClient
+        .from("products")
+        .select(`
+          id,
+          name,
+          name_en,
+          brand_id,
+          category,
+          category_code,
+          letusto_sku,
+          manufacture_sku,
+          status,
+          selection_status,
+          trading_status,
+          retailer_visibility,
+          trading_pricing_active,
+          trading_wholesale_price,
+          trading_promo_wholesale_price,
+          trading_promo_start_date,
+          trading_promo_end_date,
+          estimated_retail_price,
+          price_usd_fob,
+          price_krw_retail,
+          price_additional_info,
+          origin,
+          carton_pack_qty,
+          package_width,
+          package_depth,
+          package_height,
+          package_weight,
+          upc,
+          ean,
+          brands (
+            id,
+            name
+          ),
+          product_curations (
+            wholesale_price,
+            suggest_retail_price
+          ),
+          product_images (
+            id
+          )
+        `)
+        .in("id", productIds);
+
+      if (fallbackProdErr || !fallbackProducts) {
+        return { success: false, error: "Failed to validate order products." };
+      }
+      dbProducts = fallbackProducts;
+    } else {
+      dbProducts = dbProductsPrimary;
     }
 
     const dbProductMap = new Map(dbProducts.map((p) => [p.id, p]));
@@ -687,6 +741,13 @@ export async function submitRetailerOrder(
       const prod = dbProductMap.get(item.productId);
       if (!prod) {
         return { success: false, error: `Product not found: ${item.productId}` };
+      }
+
+      if ((prod as any).trading_archived_at) {
+        return {
+          success: false,
+          error: `Product "${prod.name}" has been archived and is no longer available for new orders.`,
+        };
       }
 
       const availableStock = stockByProd.get(item.productId) || 0;

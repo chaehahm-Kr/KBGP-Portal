@@ -22,7 +22,7 @@ export default async function AdminTradingProductsPage() {
   const { data: prodsWithVis, error: queryError } = await supabase
     .from("products")
     .select(
-      "id, name, name_en, category, brand_id, company_id, manufacture_sku, letusto_sku, parent_sku, child_sku, description, how_to_use, bullet_points, price_krw_retail, price_krw_wholesale, price_usd_fob, price_additional_info, origin, category_code, item_width, item_depth, item_height, item_weight, package_width, package_depth, package_height, package_weight, carton_pack_qty, carton_width, carton_depth, carton_height, carton_weight, selling_online, sales_link_1, selection_status, sales_status, trading_status, retailer_visibility, created_at, upc, ean, estimated_retail_price, trading_wholesale_price, trading_promo_wholesale_price, trading_promo_start_date, trading_promo_end_date, trading_srp_price, trading_map_price"
+      "id, name, name_en, category, brand_id, company_id, manufacture_sku, letusto_sku, parent_sku, child_sku, description, how_to_use, bullet_points, price_krw_retail, price_krw_wholesale, price_usd_fob, price_additional_info, origin, category_code, item_width, item_depth, item_height, item_weight, package_width, package_depth, package_height, package_weight, carton_pack_qty, carton_width, carton_depth, carton_height, carton_weight, selling_online, sales_link_1, selection_status, sales_status, trading_status, retailer_visibility, trading_archived_at, trading_archived_by, trading_archive_reason, trading_archive_version, created_at, upc, ean, estimated_retail_price, trading_wholesale_price, trading_promo_wholesale_price, trading_promo_start_date, trading_promo_end_date, trading_srp_price, trading_map_price"
     )
     .or("trading_status.in.(active,inactive,historical),selection_status.eq.SELECTED")
     .order("created_at", { ascending: false });
@@ -31,7 +31,7 @@ export default async function AdminTradingProductsPage() {
     const { data: fallbackProds, error: fallbackError } = await supabase
       .from("products")
       .select(
-        "id, name, name_en, category, brand_id, company_id, manufacture_sku, letusto_sku, parent_sku, child_sku, description, how_to_use, bullet_points, price_krw_retail, price_krw_wholesale, price_usd_fob, price_additional_info, origin, category_code, item_width, item_depth, item_height, item_weight, package_width, package_depth, package_height, package_weight, carton_pack_qty, carton_width, carton_depth, carton_height, carton_weight, selling_online, sales_link_1, selection_status, sales_status, trading_status, created_at, upc, ean, estimated_retail_price, trading_wholesale_price, trading_promo_wholesale_price, trading_promo_start_date, trading_promo_end_date, trading_srp_price, trading_map_price"
+        "id, name, name_en, category, brand_id, company_id, manufacture_sku, letusto_sku, parent_sku, child_sku, description, how_to_use, bullet_points, price_krw_retail, price_krw_wholesale, price_usd_fob, price_additional_info, origin, category_code, item_width, item_depth, item_height, item_weight, package_width, package_depth, package_height, package_weight, carton_pack_qty, carton_width, carton_depth, carton_height, carton_weight, selling_online, sales_link_1, selection_status, sales_status, trading_status, retailer_visibility, created_at, upc, ean, estimated_retail_price, trading_wholesale_price, trading_promo_wholesale_price, trading_promo_start_date, trading_promo_end_date, trading_srp_price, trading_map_price"
       )
       .or("trading_status.in.(active,inactive,historical),selection_status.eq.SELECTED")
       .order("created_at", { ascending: false });
@@ -221,6 +221,9 @@ export default async function AdminTradingProductsPage() {
         sales_status: p.sales_status || "PREPARING",
         trading_status: tradingStatus,
         retailer_visibility: retailerVisibility,
+        trading_archived_at: (p as any).trading_archived_at || null,
+        trading_archive_reason: (p as any).trading_archive_reason || null,
+        trading_archive_version: Number((p as any).trading_archive_version ?? 1),
         effective_visibility: hubVis.effectiveVisibility,
         effective_visibility_label: hubVis.effectiveVisibilityLabel,
         effective_visibility_description: hubVis.effectiveVisibilityDescription,

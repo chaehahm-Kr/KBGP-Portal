@@ -47,7 +47,7 @@ export async function getTradingProductDetailData(productId: string) {
   await verifyAdminSession();
   const adminSupabase = createAdminClient();
 
-  const { data: product, error: prodErr } = await adminSupabase
+  const { data: prodData, error: prodErr } = await adminSupabase
     .from("products")
     .select(`
       id, name, name_en, category, volume, estimated_retail_price, brand_id, company_id,
@@ -59,12 +59,37 @@ export async function getTradingProductDetailData(productId: string) {
       carton_pack_qty, carton_width, carton_depth, carton_height, carton_weight,
       selling_online, sales_link_1,
       selection_status, sales_status, category_code, trading_status, retailer_visibility,
+      trading_archived_at, trading_archived_by, trading_archive_reason, trading_archive_version,
       trading_wholesale_price, trading_promo_wholesale_price, trading_promo_start_date, trading_promo_end_date, trading_srp_price, trading_map_price
     `)
     .eq("id", productId)
     .maybeSingle();
 
+  let product = prodData;
   if (prodErr || !product) {
+    // Fallback if trading archive columns are not yet present in schema cache
+    const { data: fallbackProd, error: fallbackErr } = await adminSupabase
+      .from("products")
+      .select(`
+        id, name, name_en, category, volume, estimated_retail_price, brand_id, company_id,
+        description, how_to_use, bullet_points, origin, lead_time,
+        parent_sku, child_sku, manufacture_sku, letusto_sku, upc, ean,
+        price_krw_retail, price_krw_wholesale, price_usd_fob, price_additional_info,
+        item_width, item_depth, item_height, item_weight,
+        package_width, package_depth, package_height, package_weight,
+        carton_pack_qty, carton_width, carton_depth, carton_height, carton_weight,
+        selling_online, sales_link_1,
+        selection_status, sales_status, category_code, trading_status, retailer_visibility,
+        trading_wholesale_price, trading_promo_wholesale_price, trading_promo_start_date, trading_promo_end_date, trading_srp_price, trading_map_price
+      `)
+      .eq("id", productId)
+      .maybeSingle();
+    if (fallbackErr || !fallbackProd) {
+      return null;
+    }
+    product = fallbackProd as any;
+  }
+  if (!product) {
     return null;
   }
 
@@ -439,6 +464,10 @@ export async function getTradingProductDetailData(productId: string) {
     sales_status: product.sales_status,
     trading_status: tradingStatus,
     retailer_visibility: retailerVisibility,
+    trading_archived_at: (product as any).trading_archived_at || null,
+    trading_archived_by: (product as any).trading_archived_by || null,
+    trading_archive_reason: (product as any).trading_archive_reason || null,
+    trading_archive_version: Number((product as any).trading_archive_version ?? 1),
     category_code: product.category_code || null,
     category_full_path: categoryFullPath,
     registration_status: regEval.status,
@@ -1361,12 +1390,19 @@ export async function updateTradingStatusAndVisibility(
 
     const { data: currentProd } = await supabase
       .from("products")
-      .select("trading_status, retailer_visibility, price_additional_info")
+      .select("trading_status, retailer_visibility, trading_archived_at, price_additional_info")
       .eq("id", productId)
       .maybeSingle();
 
     if (!currentProd) {
       return { success: false, error: "제품 정보를 찾을 수 없습니다." };
+    }
+
+    if ((currentProd as any).trading_archived_at && visibility === "visible") {
+      return {
+        success: false,
+        error: "보관(Archived)된 상품은 Hub에 노출할 수 없습니다. 먼저 복원해 주세요.",
+      };
     }
 
     // Enforce status and visibility combination & eligibility rules:

@@ -92,6 +92,10 @@ export function evaluateVisibilityEligibility(product: any): VisibilityEligibili
 
   const missingReasons: string[] = [];
 
+  if (product?.trading_archived_at) {
+    missingReasons.push("보관(Archived)된 상품은 Hub에 노출할 수 없습니다. 먼저 복원하세요.");
+  }
+
   if (wholesalePrice <= 0) {
     missingReasons.push("Wholesale Price를 먼저 설정하세요.");
   }
@@ -124,6 +128,7 @@ export function evaluateHubVisibility(
   const isDeleted = Boolean(
     info.deleted_at || product.deleted_at || product.status === "discontinued"
   );
+  const isArchived = Boolean(product.trading_archived_at);
   const isPlaceholder =
     isDraftPlaceholderName(product.name) ||
     isDraftPlaceholderSku(product.manufacture_sku);
@@ -170,8 +175,9 @@ export function evaluateHubVisibility(
   const eligibility = evaluateVisibilityEligibility(product);
 
   // Hub Display Rule:
-  // Active + Visible + Valid Wholesale + Valid Retail + Valid MOQ + Not Deleted/Placeholder
+  // Active + Visible + Valid Wholesale + Valid Retail + Valid MOQ + Not Archived/Deleted/Placeholder
   const isHubVisible =
+    !isArchived &&
     !isDeleted &&
     !isPlaceholder &&
     tradingStatus === "active" &&
@@ -199,6 +205,8 @@ export function evaluateHubVisibility(
     orderabilityStatus = "INSUFFICIENT_STOCK";
     orderabilityLabel = "재고 부족";
     orderabilityReason = `가용 재고(${availableStock} EA)가 MOQ(${moq} EA) 미만입니다.`;
+  } else if (isArchived) {
+    orderabilityReason = "보관(Archived)된 상품은 신규 주문할 수 없습니다.";
   } else if (!isHubVisible) {
     orderabilityReason = "Hub 미노출 상품입니다.";
   }
@@ -209,6 +217,8 @@ export function evaluateHubVisibility(
     effectiveVisibilityLabel: isHubVisible ? "노출" : "비노출",
     effectiveVisibilityDescription: isHubVisible
       ? "Retailer Hub에 정상 노출 중입니다."
+      : isArchived
+      ? "보관(Archived)된 상품으로 Hub에서 제외되었습니다."
       : "Hub 미노출 상품입니다.",
     holdReasons: [],
     holdReasonLabels: [],

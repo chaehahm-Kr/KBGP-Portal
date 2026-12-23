@@ -6,6 +6,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { updateTradingStatusAndVisibility } from "@/lib/product/trading-actions";
 import {
+  filterTradingProductsList,
+  matchProtectedTradingSku,
+  paginateItems,
+  type TradingArchiveViewMode,
+} from "@/lib/product/trading-archive";
+import { TradingArchiveSafetyModal, TradingRestoreModal } from "@/components/admin/trading-archive-modal";
+import {
   TRADING_STATUS_LABELS as TRADING_LABELS,
   RETAILER_VISIBILITY_LABELS as VISIBILITY_LABELS,
   TRADING_STATUS_STYLES,
@@ -32,6 +39,9 @@ export interface TradingProductItem {
   sales_status: string;
   trading_status: "active" | "inactive" | "historical";
   retailer_visibility: "visible" | "hidden";
+  trading_archived_at?: string | null;
+  trading_archive_reason?: string | null;
+  trading_archive_version?: number;
   is_sold_out: boolean;
   moq: number;
   category_code: string | null;
@@ -104,6 +114,7 @@ export function TradingProductsList({ initialProducts }: TradingProductsListProp
   const [products, setProducts] = useState<TradingProductItem[]>(initialProducts);
 
   // Filter states
+  const [archiveView, setArchiveView] = useState<TradingArchiveViewMode>("active_list");
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [selectedCompanyId, setSelectedCompanyId] = useState("all");
@@ -111,6 +122,15 @@ export function TradingProductsList({ initialProducts }: TradingProductsListProp
   const [selectedTradingStatus, setSelectedTradingStatus] = useState("all");
   const [selectedVisibility, setSelectedVisibility] = useState("all");
   const [quickFilter, setQuickFilter] = useState("all");
+
+  // Pagination & Bulk selection states
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  // Archive / Restore Modal states
+  const [archiveModalIds, setArchiveModalIds] = useState<string[] | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<TradingProductItem | null>(null);
 
   const [sortField, setSortField] = useState<SortField | null>(null);
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
@@ -139,18 +159,49 @@ export function TradingProductsList({ initialProducts }: TradingProductsListProp
     setProducts(initialProducts);
   }, [initialProducts]);
 
-  // Aggregate Summary Stats
+  // Reset pagination when filters/view change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    archiveView,
+    searchTerm,
+    selectedCategory,
+    selectedCompanyId,
+    selectedBrandId,
+    selectedTradingStatus,
+    selectedVisibility,
+    quickFilter,
+    pageSize,
+  ]);
+
+  // Clear selection when switching between Active List and Archived View
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [archiveView]);
+
+  // Split active (non-archived) vs archived counts
+  const nonArchivedProducts = useMemo(
+    () => products.filter((p) => !p.trading_archived_at),
+    [products]
+  );
+  const archivedProducts = useMemo(
+    () => products.filter((p) => Boolean(p.trading_archived_at)),
+    [products]
+  );
+
+  // Aggregate Summary Stats (scoped to current view: default excludes archived)
+  const scopedProductsForStats = archiveView === "archived" ? archivedProducts : nonArchivedProducts;
   const summaryStats = useMemo(() => {
-    const total = products.length;
-    const active = products.filter((p) => p.trading_status === "active").length;
-    const inactive = products.filter((p) => p.trading_status === "inactive").length;
-    const historical = products.filter((p) => p.trading_status === "historical").length;
+    const total = scopedProductsForStats.length;
+    const active = scopedProductsForStats.filter((p) => p.trading_status === "active").length;
+    const inactive = scopedProductsForStats.filter((p) => p.trading_status === "inactive").length;
+    const historical = scopedProductsForStats.filter((p) => p.trading_status === "historical").length;
 
-    const visible = products.filter((p) => p.retailer_visibility === "visible").length;
-    const hidden = products.filter((p) => p.retailer_visibility === "hidden").length;
+    const visible = scopedProductsForStats.filter((p) => p.retailer_visibility === "visible").length;
+    const hidden = scopedProductsForStats.filter((p) => p.retailer_visibility === "hidden").length;
 
-    const inStock = products.filter((p) => p.qty_available > 0).length;
-    const outOfStock = products.filter((p) => p.qty_available <= 0).length;
+    const inStock = scopedProductsForStats.filter((p) => p.qty_available > 0).length;
+    const outOfStock = scopedProductsForStats.filter((p) => p.qty_available <= 0).length;
 
     return {
       total,
@@ -161,8 +212,10 @@ export function TradingProductsList({ initialProducts }: TradingProductsListProp
       hidden,
       inStock,
       outOfStock,
+      nonArchivedCount: nonArchivedProducts.length,
+      archivedCount: archivedProducts.length,
     };
-  }, [products]);
+  }, [scopedProductsForStats, nonArchivedProducts.length, archivedProducts.length]);
 
   // Extract unique filter options from initialProducts
   const uniqueCategories = Array.from(new Set(initialProducts.map((p) => p.category))).filter(Boolean);
@@ -189,49 +242,31 @@ export function TradingProductsList({ initialProducts }: TradingProductsListProp
     }
   };
 
-  // Filter products
-  const filteredProducts = products.filter((p) => {
-    const s = searchTerm.toLowerCase().trim();
-    const matchesSearch =
-      !s ||
-      p.display_name.toLowerCase().includes(s) ||
-      p.name.toLowerCase().includes(s) ||
-      (p.letusto_sku || "").toLowerCase().includes(s) ||
-      (p.display_manufacture_sku || p.manufacture_sku || "").toLowerCase().includes(s) ||
-      (p.upc || "").toLowerCase().includes(s) ||
-      p.companyName.toLowerCase().includes(s) ||
-      p.brandName.toLowerCase().includes(s);
-
-    const matchesCategory = selectedCategory === "all" || p.category === selectedCategory;
-    const matchesCompany = selectedCompanyId === "all" || p.company_id === selectedCompanyId;
-    const matchesBrand = selectedBrandId === "all" || p.brand_id === selectedBrandId;
-    const matchesTradingStatus = selectedTradingStatus === "all" || p.trading_status === selectedTradingStatus;
-    const matchesVisibility = selectedVisibility === "all" || p.retailer_visibility === selectedVisibility;
-
-    // Quick Filter Chips
-    let matchesQuick = true;
-    if (quickFilter === "active") matchesQuick = p.trading_status === "active";
-    else if (quickFilter === "inactive") matchesQuick = p.trading_status === "inactive";
-    else if (quickFilter === "historical") matchesQuick = p.trading_status === "historical";
-    else if (quickFilter === "visible") matchesQuick = p.retailer_visibility === "visible";
-    else if (quickFilter === "hidden") matchesQuick = p.retailer_visibility === "hidden";
-    else if (quickFilter === "in_stock") matchesQuick = p.qty_available > 0;
-    else if (quickFilter === "out_of_stock") matchesQuick = p.qty_available <= 0;
-    else if (quickFilter === "missing_wholesale") matchesQuick = !p.wholesalePrice || p.wholesalePrice <= 0;
-    else if (quickFilter === "missing_retail") matchesQuick = !p.retailPrice || p.retailPrice <= 0;
-    else if (quickFilter === "missing_moq") matchesQuick = p.moq <= 0;
-    else if (quickFilter === "margin_warning") matchesQuick = p.retailerMarginStatus === "warning";
-
-    return (
-      matchesSearch &&
-      matchesCategory &&
-      matchesCompany &&
-      matchesBrand &&
-      matchesTradingStatus &&
-      matchesVisibility &&
-      matchesQuick
-    );
-  });
+  // Filter products (default view excludes archived; archived view shows only archived)
+  const filteredProducts = useMemo(
+    () =>
+      filterTradingProductsList(products, {
+        archiveView,
+        searchTerm,
+        selectedCategory,
+        selectedCompanyId,
+        selectedBrandId,
+        selectedTradingStatus,
+        selectedVisibility,
+        quickFilter,
+      }),
+    [
+      products,
+      archiveView,
+      searchTerm,
+      selectedCategory,
+      selectedCompanyId,
+      selectedBrandId,
+      selectedTradingStatus,
+      selectedVisibility,
+      quickFilter,
+    ]
+  );
 
   // Sort products
   const sortedProducts = [...filteredProducts].sort((a, b) => {
@@ -268,6 +303,37 @@ export function TradingProductsList({ initialProducts }: TradingProductsListProp
     if (valA > valB) return sortDirection === "asc" ? 1 : -1;
     return 0;
   });
+
+  const pagination = paginateItems(sortedProducts, currentPage, pageSize);
+  const paginatedProducts = pagination.items;
+
+  const toggleRowSelection = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allOnPageSelected =
+    paginatedProducts.length > 0 && paginatedProducts.every((p) => selectedIds.has(p.id));
+
+  const toggleSelectAllOnPage = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allOnPageSelected) {
+        paginatedProducts.forEach((p) => next.delete(p.id));
+      } else {
+        paginatedProducts.forEach((p) => next.add(p.id));
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllFiltered = () => {
+    setSelectedIds(new Set(sortedProducts.map((p) => p.id)));
+  };
 
   const executeStatusUpdate = async (
     productId: string,
@@ -391,6 +457,91 @@ export function TradingProductsList({ initialProducts }: TradingProductsListProp
           </button>
         </div>
       )}
+
+      {/* View Switcher: Active Trading List vs. Archived Products */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className="inline-flex rounded-xl border border-zinc-200 bg-zinc-100/80 p-1 dark:border-zinc-800 dark:bg-zinc-900"
+          role="tablist"
+          aria-label="거래 대상 제품 보관 필터"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={archiveView === "active_list"}
+            data-testid="tab-trading-active-list"
+            onClick={() => setArchiveView("active_list")}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              archiveView === "active_list"
+                ? "bg-white text-zinc-950 shadow-xs dark:bg-zinc-800 dark:text-white"
+                : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
+            }`}
+          >
+            거래 대상 목록 ({summaryStats.nonArchivedCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={archiveView === "archived"}
+            data-testid="tab-trading-archived-list"
+            onClick={() => setArchiveView("archived")}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              archiveView === "archived"
+                ? "bg-white text-zinc-950 shadow-xs dark:bg-zinc-800 dark:text-white"
+                : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
+            }`}
+          >
+            <span>보관된 제품 (Archived)</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                summaryStats.archivedCount > 0
+                  ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                  : "bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400"
+              }`}
+            >
+              {summaryStats.archivedCount}
+            </span>
+          </button>
+        </div>
+
+        {/* Bulk Action Toolbar (Active List Only) */}
+        {archiveView === "active_list" && (
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedIds.size > 0 && (
+              <>
+                <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                  {selectedIds.size}개 선택됨
+                </span>
+                {selectedIds.size < sortedProducts.length && (
+                  <button
+                    type="button"
+                    onClick={handleSelectAllFiltered}
+                    className="px-2.5 py-1.5 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                  >
+                    검색 결과 전체 선택 ({sortedProducts.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds(new Set())}
+                  className="px-2.5 py-1.5 text-[11px] font-semibold text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                >
+                  선택 해제
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              data-testid="bulk-archive-trigger"
+              disabled={selectedIds.size === 0}
+              onClick={() => setArchiveModalIds(Array.from(selectedIds))}
+              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors cursor-pointer shadow-xs"
+            >
+              일괄 보관 (Bulk Archive{selectedIds.size > 0 ? ` · ${selectedIds.size}` : ""})
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* 0. Summary Stat Metrics Bar (4 Authoritative Cards) */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -574,9 +725,15 @@ export function TradingProductsList({ initialProducts }: TradingProductsListProp
         </div>
 
         {/* Results Info & Reset */}
-        <div className="flex justify-between items-center text-[11px] text-zinc-450 dark:text-zinc-500 pt-1">
+        <div className="flex flex-wrap justify-between items-center gap-2 text-[11px] text-zinc-450 dark:text-zinc-500 pt-1">
           <span>
-            검색 결과: <strong className="text-zinc-900 dark:text-zinc-200 font-bold">{sortedProducts.length}</strong> 건 / 전체 {products.length} 건
+            검색 결과: <strong className="text-zinc-900 dark:text-zinc-200 font-bold">{sortedProducts.length}</strong> 건 /{" "}
+            {archiveView === "archived" ? "보관 제품" : "활성 목록"} {summaryStats.total} 건
+            {pagination.totalItems > 0 && (
+              <span className="ml-2 text-zinc-400">
+                (표시 {pagination.startIndex}–{pagination.endIndex})
+              </span>
+            )}
           </span>
           {(searchTerm ||
             selectedCategory !== "all" ||
@@ -612,6 +769,17 @@ export function TradingProductsList({ initialProducts }: TradingProductsListProp
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-zinc-200 bg-zinc-50/70 text-zinc-600 font-bold dark:border-zinc-800 dark:bg-zinc-900/80 dark:text-zinc-300">
+                {archiveView === "active_list" && (
+                  <th className="px-2.5 py-2.5 whitespace-nowrap w-[36px] text-center">
+                    <input
+                      type="checkbox"
+                      aria-label="현재 페이지 전체 선택"
+                      checked={allOnPageSelected}
+                      onChange={toggleSelectAllOnPage}
+                      className="rounded border-zinc-300 dark:border-zinc-600 cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="px-2 py-2.5 whitespace-nowrap w-[48px]">사진</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">Letusto SKU</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">브랜드 SKU</th>
@@ -713,15 +881,34 @@ export function TradingProductsList({ initialProducts }: TradingProductsListProp
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-              {sortedProducts.map((product) => {
+              {paginatedProducts.map((product) => {
                 const isUpdating = updatingId === product.id;
+                const isArchived = Boolean(product.trading_archived_at);
+                const protectedSku = matchProtectedTradingSku({
+                  letusto_sku: product.letusto_sku,
+                  manufacture_sku: product.manufacture_sku,
+                  override_manufacture_sku: product.display_manufacture_sku,
+                });
+                const isRowSelected = selectedIds.has(product.id);
                 return (
                   <tr
                     key={product.id}
+                    data-testid={`trading-product-row-${product.id}`}
                     className={`hover:bg-zinc-50/80 dark:hover:bg-zinc-800/50 transition-colors ${
                       isUpdating ? "opacity-60 pointer-events-none" : ""
-                    }`}
+                    } ${isRowSelected ? "bg-indigo-50/40 dark:bg-indigo-950/20" : ""}`}
                   >
+                    {archiveView === "active_list" && (
+                      <td className="px-2.5 py-2 align-middle text-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`${product.display_name} 선택`}
+                          checked={isRowSelected}
+                          onChange={() => toggleRowSelection(product.id)}
+                          className="rounded border-zinc-300 dark:border-zinc-600 cursor-pointer"
+                        />
+                      </td>
+                    )}
                     {/* 1. Photo */}
                     <td className="px-2 py-2 align-middle">
                       <div className="relative h-10 w-10 overflow-hidden rounded-lg border border-zinc-200 bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 shrink-0">
@@ -741,14 +928,34 @@ export function TradingProductsList({ initialProducts }: TradingProductsListProp
 
                     {/* 4. Product Name */}
                     <td className="px-2 py-2 align-middle">
-                      <Link
-                        href={`/admin/products/trading/${product.id}`}
-                        className="font-bold text-zinc-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors line-clamp-1"
-                      >
-                        {product.display_name}
-                      </Link>
+                      <div className="flex items-center gap-1.5">
+                        <Link
+                          href={`/admin/products/trading/${product.id}`}
+                          className="font-bold text-zinc-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors line-clamp-1"
+                        >
+                          {product.display_name}
+                        </Link>
+                        {protectedSku && (
+                          <span
+                            title={`보존 지정 SKU (${protectedSku})`}
+                            className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800 shrink-0"
+                          >
+                            보호
+                          </span>
+                        )}
+                        {isArchived && (
+                          <span
+                            title={product.trading_archive_reason || "보관됨"}
+                            className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800 shrink-0"
+                          >
+                            Archived
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[11px] text-zinc-400 dark:text-zinc-500 font-medium line-clamp-1 mt-0.5">
-                        {product.name}
+                        {isArchived && product.trading_archive_reason
+                          ? `보관 사유: ${product.trading_archive_reason}`
+                          : product.name}
                       </div>
                     </td>
 
@@ -882,9 +1089,9 @@ export function TradingProductsList({ initialProducts }: TradingProductsListProp
                       <select
                         value={product.retailer_visibility}
                         onChange={(e) => handleVisibilitySelect(product, e.target.value)}
-                        disabled={product.trading_status !== "active"}
+                        disabled={product.trading_status !== "active" || isArchived}
                         className={`rounded-lg px-2 py-1 text-[11px] font-bold border outline-none w-[82px] text-center ${
-                          product.trading_status !== "active"
+                          product.trading_status !== "active" || isArchived
                             ? "opacity-60 cursor-not-allowed bg-zinc-100 text-zinc-500 border-zinc-200 dark:bg-zinc-800/80 dark:text-zinc-300 dark:border-zinc-700"
                             : VISIBILITY_COLORS[product.retailer_visibility] || VISIBILITY_COLORS.hidden
                         }`}
@@ -896,27 +1103,162 @@ export function TradingProductsList({ initialProducts }: TradingProductsListProp
 
                     {/* 13. Action CTA */}
                     <td className="px-2 py-2 align-middle text-right whitespace-nowrap">
-                      <Link
-                        href={`/admin/products/trading/${product.id}`}
-                        className="inline-flex items-center px-2 py-1 bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-white text-white dark:text-zinc-900 text-[11px] font-bold rounded-lg transition-colors cursor-pointer shadow-xs"
-                      >
-                        상품 운영
-                      </Link>
+                      <div className="inline-flex items-center gap-1.5">
+                        <Link
+                          href={`/admin/products/trading/${product.id}`}
+                          className="inline-flex items-center px-2 py-1 bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-white text-white dark:text-zinc-900 text-[11px] font-bold rounded-lg transition-colors cursor-pointer shadow-xs"
+                        >
+                          상품 운영
+                        </Link>
+                        {isArchived ? (
+                          <button
+                            type="button"
+                            data-testid={`restore-product-${product.id}`}
+                            onClick={() => setRestoreTarget(product)}
+                            className="inline-flex items-center px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 dark:text-indigo-300 dark:border-indigo-800 text-[11px] font-bold rounded-lg transition-colors cursor-pointer"
+                          >
+                            복원
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid={`archive-product-${product.id}`}
+                            onClick={() => setArchiveModalIds([product.id])}
+                            className="inline-flex items-center px-2 py-1 bg-zinc-100 hover:bg-rose-50 text-zinc-700 hover:text-rose-700 border border-zinc-200 hover:border-rose-200 dark:bg-zinc-800 dark:hover:bg-rose-950/40 dark:text-zinc-300 dark:hover:text-rose-300 dark:border-zinc-700 text-[11px] font-bold rounded-lg transition-colors cursor-pointer"
+                          >
+                            보관
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
               })}
-              {sortedProducts.length === 0 && (
+              {paginatedProducts.length === 0 && (
                 <tr>
-                  <td colSpan={14} className="py-12 text-center text-zinc-400 dark:text-zinc-500 text-xs">
-                    조건에 해당하는 거래 대상 제품이 존재하지 않습니다.
+                  <td
+                    colSpan={archiveView === "active_list" ? 15 : 14}
+                    className="py-12 text-center text-zinc-400 dark:text-zinc-500 text-xs"
+                  >
+                    {archiveView === "archived"
+                      ? "보관(Archived)된 거래 대상 제품이 없습니다."
+                      : "조건에 해당하는 거래 대상 제품이 존재하지 않습니다."}
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
+
+        {/* Pagination Controls */}
+        {pagination.totalItems > 0 && (
+          <div className="px-4 py-3 border-t border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-600 dark:text-zinc-400 bg-zinc-50/40 dark:bg-zinc-950/40">
+            <div className="flex items-center gap-2">
+              <span>
+                표시 <strong className="text-zinc-900 dark:text-white">{pagination.startIndex}–{pagination.endIndex}</strong> / 총{" "}
+                <strong className="text-zinc-900 dark:text-white">{pagination.totalItems}</strong>건
+              </span>
+              <select
+                aria-label="페이지당 표시 개수"
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value))}
+                className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-xs outline-none"
+              >
+                <option value={25}>25개씩</option>
+                <option value={50}>50개씩</option>
+                <option value={100}>100개씩</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={pagination.currentPage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed font-semibold"
+              >
+                이전
+              </button>
+              <span className="px-2 font-mono font-bold text-zinc-900 dark:text-white">
+                {pagination.currentPage} / {pagination.totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={pagination.currentPage >= pagination.totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(pagination.totalPages, p + 1))}
+                className="px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed font-semibold"
+              >
+                다음
+              </button>
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* Single & Bulk Archive Safety Modal */}
+      <TradingArchiveSafetyModal
+        open={Boolean(archiveModalIds && archiveModalIds.length > 0)}
+        productIds={archiveModalIds ?? []}
+        onClose={() => setArchiveModalIds(null)}
+        onCompleted={({ archivedIds, archivedAt, reason, blockedCount, conflictCount }) => {
+          const archivedSet = new Set(archivedIds);
+          setProducts((prev) =>
+            prev.map((p) =>
+              archivedSet.has(p.id)
+                ? {
+                    ...p,
+                    trading_archived_at: archivedAt,
+                    trading_archive_reason: reason,
+                    trading_archive_version: (p.trading_archive_version ?? 1) + 1,
+                    retailer_visibility: "hidden",
+                  }
+                : p
+            )
+          );
+          setSelectedIds((prev) => {
+            const next = new Set(prev);
+            archivedIds.forEach((id) => next.delete(id));
+            return next;
+          });
+          setArchiveModalIds(null);
+          const extra =
+            blockedCount > 0 || conflictCount > 0
+              ? ` (차단 ${blockedCount}건, 동시성 충돌 ${conflictCount}건 제외)`
+              : "";
+          setStatusMessage({
+            type: "success",
+            text: `${archivedIds.length}개 제품이 보관(Archived) 처리되었습니다.${extra}`,
+          });
+          router.refresh();
+        }}
+      />
+
+      {/* Restore Confirmation Modal */}
+      <TradingRestoreModal
+        open={Boolean(restoreTarget)}
+        product={restoreTarget}
+        onClose={() => setRestoreTarget(null)}
+        onRestored={({ productId, archiveVersion }) => {
+          setProducts((prev) =>
+            prev.map((p) =>
+              p.id === productId
+                ? {
+                    ...p,
+                    trading_archived_at: null,
+                    trading_archive_reason: null,
+                    trading_archive_version: archiveVersion,
+                    retailer_visibility: "hidden",
+                  }
+                : p
+            )
+          );
+          setRestoreTarget(null);
+          setStatusMessage({
+            type: "success",
+            text: "제품이 기본 거래 목록으로 복원되었습니다. (Hub 노출은 비노출 상태로 유지됩니다.)",
+          });
+          router.refresh();
+        }}
+      />
 
       {/* Historical Status Confirmation Modal */}
       {confirmationModal?.open && confirmationModal.product && (

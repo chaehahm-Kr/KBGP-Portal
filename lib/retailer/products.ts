@@ -220,6 +220,7 @@ export async function getRetailerProducts(
       selection_status,
       trading_status,
       retailer_visibility,
+      trading_archived_at,
       trading_pricing_active,
       trading_wholesale_price,
       trading_promo_wholesale_price,
@@ -264,6 +265,7 @@ export async function getRetailerProducts(
         position
       )
     `)
+    .is("trading_archived_at", null)
     .order("created_at", { ascending: false });
 
   if (error || !queryData) {
@@ -656,6 +658,7 @@ export async function getRetailerProductDetail(
       selection_status,
       trading_status,
       retailer_visibility,
+      trading_archived_at,
       trading_pricing_active,
       trading_wholesale_price,
       trading_promo_wholesale_price,
