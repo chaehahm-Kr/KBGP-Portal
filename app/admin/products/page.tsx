@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
-import { verifyAdminSession } from "@/lib/auth/dal";
+import { verifyAdminSession, getAdminStaffContext } from "@/lib/auth/dal";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { isAdminBulkImportAuthorized } from "@/lib/product/admin-bulk-import-helpers";
 import { getSignedFileUrl } from "@/lib/files/storage";
 import { AdminProductsList } from "@/components/admin/admin-products-list";
 import { evaluateProductRegistrationStatus } from "@/lib/product/registration-status";
@@ -17,8 +18,19 @@ export const metadata: Metadata = {
 };
 
 export default async function AdminProductsPage() {
-  await verifyAdminSession();
+  const session = await verifyAdminSession();
+  const staff = await getAdminStaffContext();
   const admin = createAdminClient();
+
+  const { data: staffRoleRows } = await admin
+    .from("staff_roles")
+    .select("role")
+    .eq("staff_id", session.userId);
+  const canBulkImport = isAdminBulkImportAuthorized({
+    isSuperAdmin: staff.isSuperAdmin,
+    baseRole: staff.baseRole,
+    roles: (staffRoleRows ?? []).map((r: any) => String(r.role)),
+  });
 
   // 1. Fetch all products from all companies
   // PROD-DATA-SYNC-001: 1,000행 제한에 잘리지 않도록 끝까지 가져온다
@@ -256,6 +268,7 @@ export default async function AdminProductsPage() {
     <AdminProductsList
       initialProducts={resolvedProducts}
       evaluationLoadError={evaluationLoadError}
+      canBulkImport={canBulkImport}
     />
   );
 }

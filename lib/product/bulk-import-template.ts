@@ -1640,28 +1640,46 @@ export async function generateBulkProductTemplateBuffer(
   // =========================================================================
   // 3. Brands Sheet
   // =========================================================================
+  const hasBrandCompanyNames = activeBrands.some((b) => Boolean(b.company_name));
   const brandDataRows =
     activeBrands.length > 0
-      ? activeBrands.map((b) => [sanitizeExcelOutputCell(b.name), "ACTIVE (활성)"])
-      : [["(등록된 활성 브랜드가 없습니다 / No active brands)", "INACTIVE"]];
+      ? activeBrands.map((b) =>
+          hasBrandCompanyNames
+            ? [
+                sanitizeExcelOutputCell(b.name),
+                "ACTIVE (활성)",
+                sanitizeExcelOutputCell(b.company_name || ""),
+              ]
+            : [sanitizeExcelOutputCell(b.name), "ACTIVE (활성)"]
+        )
+      : [
+          hasBrandCompanyNames
+            ? ["(등록된 활성 브랜드가 없습니다 / No active brands)", "INACTIVE", ""]
+            : ["(등록된 활성 브랜드가 없습니다 / No active brands)", "INACTIVE"],
+        ];
 
   const brandsSheetSpec: OoxmlSheetSpec = {
     name: "Brands",
-    cols: [{ width: 34 }, { width: 20 }],
+    cols: hasBrandCompanyNames
+      ? [{ width: 34 }, { width: 20 }, { width: 34 }]
+      : [{ width: 34 }, { width: 20 }],
     rows: [
       {
         height: 26,
-        cells: [
-          { value: "브랜드명 (Brand Name)", style: STYLE.REF_HEADER },
-          { value: "상태 (Status)", style: STYLE.REF_HEADER },
-        ],
+        cells: hasBrandCompanyNames
+          ? [
+              { value: "브랜드명 (Brand Name)", style: STYLE.REF_HEADER },
+              { value: "상태 (Status)", style: STYLE.REF_HEADER },
+              { value: "소속 회사 (Company)", style: STYLE.REF_HEADER },
+            ]
+          : [
+              { value: "브랜드명 (Brand Name)", style: STYLE.REF_HEADER },
+              { value: "상태 (Status)", style: STYLE.REF_HEADER },
+            ],
       },
       ...brandDataRows.map((r) => ({
         height: 20,
-        cells: [
-          { value: r[0], style: STYLE.REF_BODY, forceString: true },
-          { value: r[1], style: STYLE.REF_BODY, forceString: true },
-        ],
+        cells: r.map((val) => ({ value: val, style: STYLE.REF_BODY, forceString: true })),
       })),
     ],
     freezeRows: 1,

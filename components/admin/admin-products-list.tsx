@@ -7,6 +7,7 @@ import { PRODUCT_CATEGORY_LABEL, type ProductCategory } from "@/lib/product/type
 import { adminUpdateProductOverrides, adminBulkSoftDeleteProducts, adminRestoreProduct } from "@/lib/product/admin-actions";
 import { formatEasternDate } from "@/lib/utils/timezone";
 import { NewBadge } from "@/components/admin/new-badge";
+import { AdminBulkProductUploadModal } from "@/components/admin/admin-bulk-product-upload-modal";
 import { buildEvaluationDeepLink, formatEvaluationScore } from "@/lib/evaluation/scoring";
 import type { EvaluationStatus, ProductListingEvaluationSummary } from "@/lib/evaluation/types";
 
@@ -251,6 +252,7 @@ export function filterAndSortAdminProducts(
 interface AdminProductsListProps {
   initialProducts: AdminProductItem[];
   evaluationLoadError?: string | null;
+  canBulkImport?: boolean;
 }
 
 // 6. 권장 배지/드롭다운 색상 맵
@@ -285,8 +287,10 @@ const TRADING_LABELS: Record<string, string> = {
 export function AdminProductsList({
   initialProducts,
   evaluationLoadError = null,
+  canBulkImport = true,
 }: AdminProductsListProps) {
   const router = useRouter();
+  const [isBulkUploadOpen, setIsBulkUploadOpen] = useState(false);
   const searchParams = useSearchParams();
   const paramBrandId = searchParams.get("brand_id") || searchParams.get("brandId") || "";
   const paramBrandCode = searchParams.get("brand_code") || searchParams.get("brandCode") || "";
@@ -562,7 +566,16 @@ export function AdminProductsList({
             모든 브랜드사에서 포털에 등록한 제품 카탈로그 및 선정 상태와 운영 상태를 모니터링하고 제어합니다.
           </p>
         </div>
-        <div className="shrink-0">
+        <div className="shrink-0 flex items-center gap-2">
+          {canBulkImport && (
+            <button
+              type="button"
+              onClick={() => setIsBulkUploadOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-zinc-900 dark:text-zinc-100 px-4 py-2.5 text-xs font-bold transition-all shadow-2xs cursor-pointer"
+            >
+              <span>📊</span> Excel 대량 등록
+            </button>
+          )}
           <button
             onClick={() => setIsConfirmModalOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-850 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 px-4 py-2.5 text-xs font-bold transition-all shadow-sm cursor-pointer"
@@ -1330,6 +1343,17 @@ export function AdminProductsList({
             </div>
           </div>
         </div>
+      )}
+
+      {/* KSN-ADM-PROD-BULK-001: Admin Multi-Brand Excel Bulk Registration Modal */}
+      {canBulkImport && (
+        <AdminBulkProductUploadModal
+          isOpen={isBulkUploadOpen}
+          onClose={() => setIsBulkUploadOpen(false)}
+          onImportSuccess={() => {
+            router.refresh();
+          }}
+        />
       )}
     </div>
   );

@@ -229,10 +229,12 @@ export interface BulkValidationContext {
   allCategories: BulkReferenceCategory[];
   commonAttributes?: BulkReferenceCommonAttribute[];
   manufacturingFacilities?: BulkReferenceManufacturingFacility[];
-  existingCompanySkus: Set<string>; // Uppercase trimmed SKUs in user's company
+  existingCompanySkus: Set<string>; // Uppercase trimmed SKUs in user's company (Portal mode)
+  existingSkusByCompany?: Map<string, Set<string>>; // Per-company uppercase trimmed SKUs (Admin multi-brand mode)
   existingUpcs: Set<string>;        // Trimmed UPCs visible in DB
   existingEans: Set<string>;        // Trimmed EANs visible in DB
   isComplianceV1?: boolean;
+  mode?: "portal" | "admin";
 }
 
 const NUMERIC_FIELD_KEYS = new Set<BulkRowRawFieldKey>([
@@ -928,15 +930,22 @@ export function parseAndValidateBulkProductWorkbook(
   }
 
   // Brand lookup maps
+  const isAdminMode = ctx.mode === "admin";
   const activeBrandByLowerName = new Map<string, BulkReferenceBrand>();
+  const ambiguousActiveBrandNames = new Set<string>();
   const inactiveBrandByLowerName = new Map<string, BulkReferenceBrand>();
   const activeBrandNamesList: string[] = [];
   for (const b of ctx.companyBrands) {
     const lower = b.name.trim().toLowerCase();
     if (!lower) continue;
     if (b.is_active !== false) {
-      activeBrandByLowerName.set(lower, b);
-      activeBrandNamesList.push(b.name.trim());
+      const existing = activeBrandByLowerName.get(lower);
+      if (existing && existing.id !== b.id) {
+        ambiguousActiveBrandNames.add(lower);
+      } else {
+        activeBrandByLowerName.set(lower, b);
+        activeBrandNamesList.push(b.name.trim());
+      }
     } else {
       inactiveBrandByLowerName.set(lower, b);
     }
@@ -944,6 +953,8 @@ export function parseAndValidateBulkProductWorkbook(
   const activeBrandsAcceptedHint =
     activeBrandNamesList.length > 0
       ? activeBrandNamesList.slice(0, 8).join(", ")
+      : isAdminMode
+      ? "Brands 시트에 등록된 활성 브랜드명"
       : "Brands 시트에 등록된 귀사 활성 브랜드명";
 
   // Category lookup structures
@@ -1125,29 +1136,53 @@ export function parseAndValidateBulkProductWorkbook(
         category: "REQUIRED_FIELD",
         reason: "브랜드(Brand)는 필수 입력 항목입니다.",
         acceptedValues: activeBrandsAcceptedHint,
-        guidance: "Brands 시트에 안내된 귀사의 활성 브랜드명을 입력해 주세요.",
+        guidance: isAdminMode
+          ? "Brands 시트에 안내된 등록 활성 브랜드명을 입력해 주세요."
+          : "Brands 시트에 안내된 귀사의 활성 브랜드명을 입력해 주세요.",
       });
     } else {
       const lowerBrand = rawBrand.toLowerCase();
-      const activeMatch = activeBrandByLowerName.get(lowerBrand);
-      if (activeMatch) {
-        resolvedBrand = activeMatch;
-      } else if (inactiveBrandByLowerName.has(lowerBrand)) {
+      if (ambiguousActiveBrandNames.has(lowerBrand)) {
         addCellError({
           fieldKey: "brand",
           category: "REQUIRED_FIELD",
-          reason: `브랜드 "${rawBrand}"은(는) 현재 비활성 상태입니다.`,
+          reason: `브랜드 "${rawBrand}"은(는) 동일한 이름의 활성 브랜드가 복수 존재하여 소속 회사를 자동 확정할 수 없습니다.`,
           acceptedValues: activeBrandsAcceptedHint,
-          guidance: "활성 상태인 브랜드를 선택하거나 브랜드를 먼저 활성화해 주세요.",
+          guidance: "브랜드 관리에서 중복된 브랜드명을 정리한 뒤 다시 시도하거나 개별 등록을 이용해 주세요.",
         });
       } else {
-        addCellError({
-          fieldKey: "brand",
-          category: "REQUIRED_FIELD",
-          reason: `브랜드 "${rawBrand}"은(는) 귀사 소속이 아니거나 존재하지 않는 브랜드입니다.`,
-          acceptedValues: activeBrandsAcceptedHint,
-          guidance: "양식의 Brands 시트에 표시된 정확한 활성 브랜드명을 입력해 주세요.",
-        });
+        const activeMatch = activeBrandByLowerName.get(lowerBrand);
+        if (activeMatch) {
+          if (isAdminMode && !activeMatch.company_id) {
+            addCellError({
+              fieldKey: "brand",
+              category: "REQUIRED_FIELD",
+              reason: `브랜드 "${rawBrand}"에 연결된 소속 회사(Company) 정보를 확인할 수 없습니다.`,
+              acceptedValues: activeBrandsAcceptedHint,
+              guidance: "해당 브랜드의 회사 연결 상태를 브랜드 관리에서 먼저 확인해 주세요.",
+            });
+          } else {
+            resolvedBrand = activeMatch;
+          }
+        } else if (inactiveBrandByLowerName.has(lowerBrand)) {
+          addCellError({
+            fieldKey: "brand",
+            category: "REQUIRED_FIELD",
+            reason: `브랜드 "${rawBrand}"은(는) 현재 비활성 상태입니다.`,
+            acceptedValues: activeBrandsAcceptedHint,
+            guidance: "활성 상태인 브랜드를 선택하거나 브랜드를 먼저 활성화해 주세요.",
+          });
+        } else {
+          addCellError({
+            fieldKey: "brand",
+            category: "REQUIRED_FIELD",
+            reason: isAdminMode
+              ? `브랜드 "${rawBrand}"은(는) 시스템에 등록되지 않은 브랜드입니다.`
+              : `브랜드 "${rawBrand}"은(는) 귀사 소속이 아니거나 존재하지 않는 브랜드입니다.`,
+            acceptedValues: activeBrandsAcceptedHint,
+            guidance: "양식의 Brands 시트에 표시된 정확한 활성 브랜드명을 입력해 주세요.",
+          });
+        }
       }
     }
 
@@ -1198,17 +1233,27 @@ export function parseAndValidateBulkProductWorkbook(
         });
       }
 
-      if (ctx.existingCompanySkus.has(normalizedSku)) {
+      const rowCompanyId = resolvedBrand?.company_id || null;
+      const existsInDbForCompany =
+        isAdminMode && ctx.existingSkusByCompany && rowCompanyId
+          ? Boolean(ctx.existingSkusByCompany.get(rowCompanyId)?.has(normalizedSku))
+          : ctx.existingCompanySkus.has(normalizedSku);
+      const skuDedupKey =
+        isAdminMode && rowCompanyId ? `${rowCompanyId}::${normalizedSku}` : normalizedSku;
+
+      if (existsInDbForCompany) {
         addCellError({
           fieldKey: "manufactureSku",
           category: "DUPLICATE_SKU_BARCODE",
           reason: `제조사 SKU "${normalizedSku}"은(는) 이미 등록된 상품입니다.`,
-          acceptedValues: "귀사 내 미등록된 고유 제조사 SKU",
+          acceptedValues: isAdminMode
+            ? "해당 소속 회사 내 미등록된 고유 브랜드 SKU"
+            : "귀사 내 미등록된 고유 제조사 SKU",
           guidance: "기존 SKU는 덮어쓰지 않습니다. 해당 행을 제외하거나 새로운 고유 SKU를 입력해 주세요.",
           legacyFlag: "duplicate",
         });
       } else {
-        const prev = seenSkuFirstRowIndex.get(normalizedSku);
+        const prev = seenSkuFirstRowIndex.get(skuDedupKey);
         if (prev) {
           addCellError({
             fieldKey: "manufactureSku",
@@ -1242,7 +1287,7 @@ export function parseAndValidateBulkProductWorkbook(
             }
           }
         } else {
-          seenSkuFirstRowIndex.set(normalizedSku, { excelRowNumber, arrayIdx: idx });
+          seenSkuFirstRowIndex.set(skuDedupKey, { excelRowNumber, arrayIdx: idx });
         }
       }
     }
@@ -2519,24 +2564,39 @@ export function parseAndValidateBulkProductWorkbook(
 
     const facilitiesList = ctx.manufacturingFacilities || [];
     const facilityByCode = new Map<string, BulkReferenceManufacturingFacility>();
+    const facilityByCompanyAndCode = new Map<string, BulkReferenceManufacturingFacility>();
     for (const f of facilitiesList) {
       if (f.facility_code) {
-        facilityByCode.set(f.facility_code.trim().toUpperCase(), f);
+        const codeUpper = f.facility_code.trim().toUpperCase();
+        if (f.company_id) {
+          facilityByCompanyAndCode.set(`${f.company_id}::${codeUpper}`, f);
+        }
+        if (!facilityByCode.has(codeUpper)) {
+          facilityByCode.set(codeUpper, f);
+        }
       }
     }
+    const resolveFacilityMatch = (codeUpper: string): BulkReferenceManufacturingFacility | undefined => {
+      if (isAdminMode && resolvedBrand?.company_id) {
+        return facilityByCompanyAndCode.get(`${resolvedBrand.company_id}::${codeUpper}`);
+      }
+      return facilityByCode.get(codeUpper);
+    };
 
     if (isV1) {
       const rawPrimaryFac = values.primaryFacilityCode.trim();
       if (rawPrimaryFac) {
-        const match = facilityByCode.get(rawPrimaryFac.toUpperCase());
+        const match = resolveFacilityMatch(rawPrimaryFac.toUpperCase());
         if (!match) {
           hasFacilityError = true;
           addCellError({
             fieldKey: "primaryFacilityCode",
             category: "OTHER_VALIDATION",
-            reason: `[${excelRowNumber}행 · 주 제조시설 코드] 등록되지 않았거나 귀사에 권한이 없는 제조시설 코드입니다: "${rawPrimaryFac}".`,
-            acceptedValues: "귀사에 등록된 활성 제조시설 코드 (예: MFG-001) 또는 빈칸",
-            guidance: "Manufacturing_Facilities 시트에 등록된 활성 제조시설 코드를 입력하거나 비워 두세요.",
+            reason: isAdminMode
+              ? `[${excelRowNumber}행 · 주 제조시설 코드] 해당 브랜드 소속 회사에 등록되지 않았거나 권한이 없는 제조시설 코드입니다: "${rawPrimaryFac}".`
+              : `[${excelRowNumber}행 · 주 제조시설 코드] 등록되지 않았거나 귀사에 권한이 없는 제조시설 코드입니다: "${rawPrimaryFac}".`,
+            acceptedValues: "해당 회사에 등록된 활성 제조시설 코드 (예: MFG-001) 또는 빈칸",
+            guidance: "Manufacturing_Facilities 시트에 등록된 해당 회사의 활성 제조시설 코드를 입력하거나 비워 두세요.",
           });
         } else if (match.is_active === false) {
           hasFacilityError = true;
@@ -2585,14 +2645,16 @@ export function parseAndValidateBulkProductWorkbook(
           }
           seenAdditionalCodes.add(codeUpper);
 
-          const match = facilityByCode.get(codeUpper);
+          const match = resolveFacilityMatch(codeUpper);
           if (!match) {
             hasFacilityError = true;
             addCellError({
               fieldKey: "additionalFacilityCodes",
               category: "OTHER_VALIDATION",
-              reason: `[${excelRowNumber}행 · 추가 제조시설 코드] 등록되지 않았거나 귀사에 권한이 없는 제조시설 코드입니다: "${code}".`,
-              acceptedValues: "귀사에 등록된 활성 제조시설 코드 또는 빈칸",
+              reason: isAdminMode
+                ? `[${excelRowNumber}행 · 추가 제조시설 코드] 해당 브랜드 소속 회사에 등록되지 않았거나 권한이 없는 제조시설 코드입니다: "${code}".`
+                : `[${excelRowNumber}행 · 추가 제조시설 코드] 등록되지 않았거나 귀사에 권한이 없는 제조시설 코드입니다: "${code}".`,
+              acceptedValues: "해당 회사에 등록된 활성 제조시설 코드 또는 빈칸",
               guidance: "Manufacturing_Facilities 시트의 유효한 제조시설 코드를 확인하세요.",
             });
           } else if (match.is_active === false) {
@@ -2815,6 +2877,8 @@ export function parseAndValidateBulkProductWorkbook(
     const payload: BulkNormalizedProductPayload | null =
       !isInvalid && resolvedBrand
         ? {
+            company_id: resolvedBrand.company_id,
+            company_name: resolvedBrand.company_name,
             brand_id: resolvedBrand.id,
             brand_name: resolvedBrand.name,
             manufacture_sku: normalizedSku,

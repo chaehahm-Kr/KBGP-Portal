@@ -2308,6 +2308,8 @@ export interface BulkReferenceBrand {
   id: string;
   name: string;
   is_active: boolean;
+  company_id?: string;
+  company_name?: string;
 }
 
 export interface BulkReferenceCategory {
@@ -2355,6 +2357,8 @@ export interface BulkReferenceManufacturingFacility {
   mocra_facility_status: string;
   otc_facility_status: string;
   is_active: boolean;
+  company_id?: string;
+  company_name?: string;
 }
 
 export interface BulkNormalizedAttributeEntry {
@@ -2370,6 +2374,8 @@ export interface BulkNormalizedImageUrlItem {
 }
 
 export interface BulkNormalizedProductPayload {
+  company_id?: string;
+  company_name?: string;
   brand_id: string;
   brand_name: string;
   manufacture_sku: string;
@@ -2598,6 +2604,7 @@ export interface BulkMediaBatchResult {
 export interface BulkImportExecutionResult {
   success: boolean;
   error?: string;
+  batchId?: string;
   totalUploadedRows: number;
   createdCount: number;
   rejectedCount: number;
