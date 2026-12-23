@@ -1846,9 +1846,14 @@ export function TradingProductDetail({
                     🔥 {formatPromoPeriod(product.promoStartDate, product.promoEndDate)}
                   </span>
                 ) : (
-                  `SRP: $${product.srpPrice.toFixed(2)}`
+                  `SRP: ${product.srpPrice > 0 ? `$${product.srpPrice.toFixed(2)}` : "—"} · MAP: ${product.mapPrice > 0 ? `$${product.mapPrice.toFixed(2)}` : "—"}`
                 )}
               </p>
+              {landedCostManagement?.recommendedFromEffective.recommendedWholesaleUsd && (
+                <p className="text-[10px] text-zinc-400 dark:text-zinc-500 truncate">
+                  참고 권장가: WS ${landedCostManagement.recommendedFromEffective.recommendedWholesaleUsd.toFixed(2)} · SRP ${landedCostManagement.recommendedFromEffective.recommendedSrpUsd?.toFixed(2) ?? "—"}
+                </p>
+              )}
             </div>
 
             {/* KPI 3: Retailer Margin */}
@@ -1869,23 +1874,39 @@ export function TradingProductDetail({
               </p>
             </div>
 
-            {/* KPI 4: Landed Cost & Our Margin */}
-            <div className="p-4 rounded-xl border border-zinc-200 bg-white shadow-xs dark:border-zinc-800 dark:bg-zinc-900 space-y-1">
-              <span className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider block">
-                수입원가 & 자사 마진 (Landed & Our Margin)
-              </span>
-              <div className="flex items-baseline justify-between">
-                <span className="text-2xl font-black text-indigo-600 dark:text-indigo-400">
-                  ${product.effectiveLandedCost.toFixed(2)}
-                </span>
-                <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200">
-                  {safeFormatPercent(product.ourMarginPercent)}
-                </span>
-              </div>
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                {product.hasCostOverride ? "수동 오버라이드 원가 적용 중" : "시스템 자동 계산 원가"}
-              </p>
-            </div>
+            {/* KPI 4: Landed Cost & Our Margin (KSN-LC-002-R2: never displays $0.00 when unconfirmed) */}
+            {(() => {
+              const confirmedCost = landedCostManagement?.effectiveOperational.effectiveCostUsd ?? (product.effectiveLandedCost > 0 ? product.effectiveLandedCost : null);
+              const letustoMarginFromConfirmed =
+                confirmedCost !== null && confirmedCost > 0 && product.effectiveWholesale > 0
+                  ? ((product.effectiveWholesale - confirmedCost) / product.effectiveWholesale) * 100
+                  : null;
+              return (
+                <div className="p-4 rounded-xl border border-zinc-200 bg-white shadow-xs dark:border-zinc-800 dark:bg-zinc-900 space-y-1">
+                  <span className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider block">
+                    수입원가 & 자사 마진 (Confirmed Cost & Letusto GM)
+                  </span>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span
+                      data-testid="overview-confirmed-cost"
+                      className={`font-black ${confirmedCost !== null ? "text-2xl text-indigo-600 dark:text-indigo-400" : "text-base text-amber-600 dark:text-amber-400"}`}
+                    >
+                      {confirmedCost !== null ? `$${confirmedCost.toFixed(2)}` : "Not confirmed"}
+                    </span>
+                    <span
+                      data-testid="overview-letusto-margin"
+                      className="text-xs font-bold text-indigo-900 dark:text-indigo-200"
+                    >
+                      {safeFormatPercent(letustoMarginFromConfirmed)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                    {landedCostManagement?.effectiveOperational.sourceLabel ||
+                      (confirmedCost !== null ? "확정 운영 원가 적용 중" : "Price 탭에서 운영 원가 확정 필요")}
+                  </p>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Retailer Short Description Card */}

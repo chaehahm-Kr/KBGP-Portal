@@ -329,7 +329,7 @@ export function OceanFclSimulatorPanel({
   };
 
   const handleSendToTradingReview = async () => {
-    if (!selectedProduct?.id || !activeResult?.isReady || !activeResult.breakdown || provisional.blocksOperationalConfirmation) {
+    if (!selectedProduct?.id || !activeResult || !displayBreakdown) {
       return;
     }
     setReviewBusy(true);
@@ -340,7 +340,7 @@ export function OceanFclSimulatorPanel({
         sourceType: "PRICING_SIMULATOR_SNAPSHOT",
         sourceCalculationId: lastSavedCalculationId ?? null,
         calculationResult: activeResult,
-        proposedLandedCostUsd: activeResult.breakdown.landedCostPerUnitUsd,
+        proposedLandedCostUsd: displayBreakdown.landedCostPerUnitUsd,
         notes: reviewNotes,
       });
       if (res.success) {
@@ -1128,17 +1128,13 @@ export function OceanFclSimulatorPanel({
                   <button
                     type="button"
                     data-testid="sim-send-to-trading-btn"
-                    disabled={!selectedProduct?.id || provisional.blocksOperationalConfirmation}
+                    disabled={!selectedProduct?.id || !displayBreakdown}
                     onClick={() => {
                       setReviewFeedback(null);
                       setShowReviewModal(true);
                     }}
                     className="px-3.5 py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 disabled:opacity-40 transition cursor-pointer"
-                    title={
-                      provisional.blocksOperationalConfirmation
-                        ? "물류/중량 검증 오류가 있는 임시 계산은 운영 원가 검토로 전송할 수 없습니다."
-                        : "Trading 원가 검토 후보로 전송"
-                    }
+                    title="Trading 원가 검토 후보로 전송 (CBM 기반 경고 포함 시뮬레이션도 검토 전송 가능)"
                   >
                     📋 Send to Trading Review
                   </button>

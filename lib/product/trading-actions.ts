@@ -60,7 +60,9 @@ export async function getTradingProductDetailData(productId: string) {
       selling_online, sales_link_1,
       selection_status, sales_status, category_code, trading_status, retailer_visibility,
       trading_archived_at, trading_archived_by, trading_archive_reason, trading_archive_version,
-      trading_wholesale_price, trading_promo_wholesale_price, trading_promo_start_date, trading_promo_end_date, trading_srp_price, trading_map_price
+      trading_wholesale_price, trading_promo_wholesale_price, trading_promo_start_date, trading_promo_end_date, trading_srp_price, trading_map_price,
+      override_landed_cost, override_landed_cost_reason, override_landed_cost_updated_at, override_landed_cost_updated_by,
+      confirmed_landed_cost_source, confirmed_landed_cost_at, confirmed_landed_cost_by_name
     `)
     .eq("id", productId)
     .maybeSingle();
@@ -400,11 +402,19 @@ export async function getTradingProductDetailData(productId: string) {
     bullet_points: (product as any).bullet_points,
     price_krw_retail: product.price_krw_retail,
     price_usd_fob: product.price_usd_fob,
+    item_width: product.item_width,
+    item_depth: product.item_depth,
+    item_height: product.item_height,
+    item_weight: product.item_weight,
     package_width: product.package_width,
     package_depth: product.package_depth,
     package_height: product.package_height,
     package_weight: product.package_weight,
     carton_pack_qty: cartonPackQty,
+    carton_width: product.carton_width,
+    carton_depth: product.carton_depth,
+    carton_height: product.carton_height,
+    carton_weight: product.carton_weight,
     upc: product.upc,
     ean: product.ean,
     deleted_at: priceAddInfo.deleted_at || (product as any).deleted_at,
@@ -525,6 +535,14 @@ export async function getTradingProductDetailData(productId: string) {
     overrideUpdatedBy,
     effectiveLandedCost,
     hasCostOverride: overrideLandedCost !== null && overrideLandedCost > 0,
+    confirmedLandedCostSource: (product as any).confirmed_landed_cost_source || tradingOverrides.confirmed_landed_cost_source || null,
+    confirmedLandedCostAt: (product as any).confirmed_landed_cost_at || tradingOverrides.confirmed_landed_cost_at || null,
+    confirmedLandedCostByName: (product as any).confirmed_landed_cost_by_name || tradingOverrides.confirmed_landed_cost_by_name || null,
+    isLandedCostConfirmed: Boolean(
+      overrideLandedCost !== null &&
+      overrideLandedCost > 0 &&
+      ((product as any).confirmed_landed_cost_at || tradingOverrides.confirmed_landed_cost_at)
+    ),
 
     // Margins
     ourMarginUsd,

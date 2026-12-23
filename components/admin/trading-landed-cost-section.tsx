@@ -65,8 +65,9 @@ export function TradingLandedCostSection({
     eff.effectiveCostUsd !== null ? eff.effectiveCostUsd.toFixed(2) : ""
   );
 
-  // Shared Confirmation Form
+  // Shared Confirmation Form (KSN-LC-002-R2: reason is optional, technical details collapsed into help)
   const [confirmationReason, setConfirmationReason] = useState<string>("");
+  const [showTechnicalHelp, setShowTechnicalHelp] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
@@ -117,14 +118,17 @@ export function TradingLandedCostSection({
     data,
   ]);
 
-  // Resolve proposed cost for whichever method is selected
+  // Resolve proposed cost for whichever method is selected (KSN-LC-002-R2: allows CBM provisional estimates with warnings)
+  const liveCatalogBreakdown = data.liveAutoEstimate.breakdown ?? data.liveAutoEstimate.provisionalBreakdown ?? null;
+  const recalcBreakdown = recalcResult.breakdown ?? recalcResult.provisionalBreakdown ?? null;
+
   const proposedCostUsd: number | null = useMemo(() => {
     if (selectedMethod === "CATALOG_ESTIMATE") {
       if (data.catalogEstimateRecord?.estimationMode === "MANUAL" && data.catalogEstimateRecord.manualLandedCostUsd) {
         return data.catalogEstimateRecord.manualLandedCostUsd;
       }
-      if (data.liveAutoEstimate.isReady && data.liveAutoEstimate.breakdown) {
-        return data.liveAutoEstimate.breakdown.landedCostPerUnitUsd;
+      if (liveCatalogBreakdown) {
+        return liveCatalogBreakdown.landedCostPerUnitUsd;
       }
       return data.catalogResolved.costUsd;
     }
@@ -140,11 +144,11 @@ export function TradingLandedCostSection({
       return null;
     }
     if (selectedMethod === "UPDATED_RECALCULATION") {
-      return recalcResult.isReady && recalcResult.breakdown ? recalcResult.breakdown.landedCostPerUnitUsd : null;
+      return recalcBreakdown ? recalcBreakdown.landedCostPerUnitUsd : null;
     }
     const m = parseOptNum(manualCostStr);
     return m !== null && m > 0 ? m : null;
-  }, [selectedMethod, data, selectedCandidateId, selectedSimulationId, recalcResult, manualCostStr]);
+  }, [selectedMethod, data, liveCatalogBreakdown, selectedCandidateId, selectedSimulationId, recalcBreakdown, manualCostStr]);
 
   const activeWholesaleUsd =
     data.currentPricing.hasActivePromo && data.currentPricing.promoWholesaleUsd
@@ -165,10 +169,6 @@ export function TradingLandedCostSection({
 
   const handleConfirm = async () => {
     if (submitting || proposedCostUsd === null) return;
-    if (!confirmationReason.trim()) {
-      setFeedback({ type: "error", text: "확정 사유(Confirmation Reason)를 반드시 입력해 주세요." });
-      return;
-    }
 
     setSubmitting(true);
     setFeedback(null);
@@ -176,7 +176,7 @@ export function TradingLandedCostSection({
       const res = await confirmTradingOperationalLandedCostAction({
         productId,
         method: selectedMethod,
-        reason: confirmationReason.trim(),
+        reason: confirmationReason.trim() || null,
         expectedPreviousEffectiveCostUsd: eff.effectiveCostUsd,
         manualCostUsd: selectedMethod === "MANUAL_OPERATIONAL" ? proposedCostUsd : undefined,
         candidateId: selectedMethod === "SAVED_SIMULATION" && selectedCandidateId ? selectedCandidateId : undefined,
@@ -242,6 +242,13 @@ export function TradingLandedCostSection({
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowTechnicalHelp((v) => !v)}
+            className="px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-700 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer"
+          >
+            {showTechnicalHelp ? "도움말 닫기" : "ⓘ 계산 기준 · 도움말"}
+          </button>
           {eff.state === "CONFIRMED_OPERATIONAL" && (
             <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
               CONFIRMED OPERATIONAL
@@ -254,11 +261,21 @@ export function TradingLandedCostSection({
           )}
           {eff.state === "UNCONFIRMED_NOT_AVAILABLE" && (
             <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300">
-              UNCONFIRMED / NOT AVAILABLE
+              NOT CONFIRMED
             </span>
           )}
         </div>
       </div>
+
+      {/* Collapsible Technical Help & Policy Details */}
+      {showTechnicalHelp && (
+        <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-600 dark:text-zinc-400 space-y-1">
+          <div>• <strong>운영 원가 성격</strong>: 운영 원가 확정은 가격·마진 관리용 기준 원가이며, 실제 인보이스/회계 정산 원가가 아닙니다.</div>
+          <div>• <strong>CBM 기반 확정 허용</strong>: 중량/적재한도 경고가 있더라도 유효한 CBM 용적 기반 추정치는 경고·가정을 감사 기록에 남긴 채 명시적으로 확정할 수 있습니다.</div>
+          <div>• <strong>판매가 보호</strong>: 원가 확정 시 현재 도매가·MAP·SRP·프로모션가·리테일러 허브 가격은 자동 변경되지 않습니다.</div>
+          <div>• <strong>Settings</strong>: v{data.globalSettings.version} · Duty {data.globalSettings.defaultDutyRatePct}% ({data.globalSettings.dutyEstimationBasis}) · Target GM Letusto {data.targetMargins.letustoTargetMarginPct}% / Retailer {data.targetMargins.retailerTargetMarginPct}%</div>
+        </div>
+      )}
 
       {/* Section 16: Stale / Review Required Banner (Preserves Confirmed Cost!) */}
       {eff.reviewRequired && (
@@ -301,21 +318,28 @@ export function TradingLandedCostSection({
         <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/40 space-y-1.5">
           <div className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">A. Catalog Estimated Cost</div>
           <div className="text-2xl font-black text-zinc-900 dark:text-white" data-testid="lc-card-catalog">
-            {data.liveAutoEstimate.isReady && data.liveAutoEstimate.breakdown
-              ? `$${data.liveAutoEstimate.breakdown.landedCostPerUnitUsd.toFixed(2)}`
+            {liveCatalogBreakdown
+              ? `$${liveCatalogBreakdown.landedCostPerUnitUsd.toFixed(2)}`
               : data.catalogResolved.costUsd !== null
               ? `$${data.catalogResolved.costUsd.toFixed(2)}`
               : "Not Available"}
           </div>
-          <div className="text-[11px] text-zinc-500">{data.catalogResolved.label}</div>
-          {catalogSnap?.breakdown ? (
+          <div className="text-[11px] text-zinc-500">
+            {data.liveAutoEstimate.isProvisional && liveCatalogBreakdown ? "CBM 기반 추정치 (경고 포함 · 확정 가능)" : data.catalogResolved.label}
+          </div>
+          {liveCatalogBreakdown ? (
             <div className="text-[10px] text-zinc-500 pt-1 border-t border-zinc-200/60 dark:border-zinc-800 space-y-0.5">
               <div>
-                {catalogSnap.shippingMethod === "OCEAN_FCL" ? `Ocean FCL (${catalogSnap.resolvedInputs.containerType?.value || "40HQ"})` : "Express"} · Qty {catalogSnap.breakdown.importQuantity.toLocaleString()}
+                {data.liveAutoEstimate.shippingMethod === "OCEAN_FCL" ? `Ocean FCL (${data.liveAutoEstimate.resolvedInputs.containerType?.value || "40HQ"})` : "Express"} · Qty {liveCatalogBreakdown.importQuantity.toLocaleString()}
               </div>
               <div>
-                FOB ${catalogSnap.breakdown.fobUnitCostUsd.toFixed(2)} + Log ${catalogSnap.breakdown.logisticsPerUnitUsd.toFixed(2)} + Duty ${catalogSnap.breakdown.dutyPerUnitUsd.toFixed(2)}
+                FOB ${liveCatalogBreakdown.fobUnitCostUsd.toFixed(2)} + Log ${liveCatalogBreakdown.logisticsPerUnitUsd.toFixed(2)} + Duty ${liveCatalogBreakdown.dutyPerUnitUsd.toFixed(2)}
               </div>
+              {data.liveAutoEstimate.issues.length > 0 && (
+                <div className="text-amber-600 dark:text-amber-400">
+                  ⚠️ {data.liveAutoEstimate.issues[0]?.message}
+                </div>
+              )}
             </div>
           ) : (
             <div className="text-[10px] text-amber-600 dark:text-amber-400 pt-1 border-t border-zinc-200/60 dark:border-zinc-800">
@@ -681,25 +705,25 @@ export function TradingLandedCostSection({
           </div>
         )}
 
-        {/* Reason & Confirm Button */}
+        {/* Reason (Optional) & Confirm Button */}
         <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
           <div className="flex-1">
             <label className="block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400 mb-1">
-              Confirmation Reason (확정 사유 · 필수)
+              Confirmation Reason (확정 사유 · 선택)
             </label>
             <input
               type="text"
               data-testid="confirm-cost-reason-input"
               value={confirmationReason}
               onChange={(e) => setConfirmationReason(e.target.value)}
-              placeholder="예: 2026 Q4 40HQ 운임 및 15% 예상 관세 기준 운영 원가 검토 확정"
+              placeholder="선택 입력 (미입력 시에도 담당자·일시·이전/신규 원가·출처·경고가 자동 기록됩니다)"
               className="w-full px-3 py-2 text-xs border border-zinc-300 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-900"
             />
           </div>
           <button
             type="button"
             data-testid="confirm-landed-cost-submit-btn"
-            disabled={submitting || proposedCostUsd === null || !confirmationReason.trim()}
+            disabled={submitting || proposedCostUsd === null}
             onClick={handleConfirm}
             className="px-5 py-2.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
           >
@@ -717,6 +741,53 @@ export function TradingLandedCostSection({
             }`}
           >
             {feedback.text}
+          </div>
+        )}
+      </div>
+
+      {/* Inline Prior Confirmation Audit History (KSN-LC-002-R2) */}
+      <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-2">
+        <div className="text-[11px] font-bold text-zinc-600 dark:text-zinc-300 uppercase tracking-wider">
+          Recent Cost Confirmation History ({data.confirmationHistory?.length || 0}건)
+        </div>
+        {!data.confirmationHistory || data.confirmationHistory.length === 0 ? (
+          <p className="text-[11px] text-zinc-400">아직 확정된 운영 원가 이력이 없습니다.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[11px]">
+              <thead>
+                <tr className="border-b border-zinc-200 dark:border-zinc-800 text-[10px] text-zinc-400 uppercase">
+                  <th className="py-1.5 pr-3">일시</th>
+                  <th className="py-1.5 px-2">담당자</th>
+                  <th className="py-1.5 px-2">출처</th>
+                  <th className="py-1.5 px-2 text-right">이전 → 확정 원가</th>
+                  <th className="py-1.5 pl-2">사유 / 경고</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+                {data.confirmationHistory.map((h) => (
+                  <tr key={h.id}>
+                    <td className="py-1.5 pr-3 font-mono text-zinc-500">
+                      {new Date(h.timestamp).toLocaleString("ko-KR")}
+                    </td>
+                    <td className="py-1.5 px-2 font-semibold text-zinc-700 dark:text-zinc-300">{h.actor}</td>
+                    <td className="py-1.5 px-2 text-zinc-500">{h.source}</td>
+                    <td className="py-1.5 px-2 text-right font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                      {h.previousCostUsd !== null ? `$${h.previousCostUsd.toFixed(2)}` : "Not confirmed"} →{" "}
+                      {h.newCostUsd !== null ? `$${h.newCostUsd.toFixed(2)}` : "—"}
+                    </td>
+                    <td className="py-1.5 pl-2 text-zinc-500">
+                      {h.reason || "—"}
+                      {h.warnings.length > 0 && (
+                        <span className="ml-1.5 text-[10px] text-amber-600 dark:text-amber-400">
+                          (⚠️ {h.warnings.length} warning{h.warnings.length > 1 ? "s" : ""})
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

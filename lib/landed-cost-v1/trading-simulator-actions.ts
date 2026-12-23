@@ -387,6 +387,16 @@ export interface TradingLandedCostManagementData {
     srpUsd: number | null;
   };
   recommendedFromEffective: TargetMarginPricingResult;
+  confirmationHistory: Array<{
+    id: string;
+    timestamp: string;
+    actor: string;
+    source: string;
+    previousCostUsd: number | null;
+    newCostUsd: number | null;
+    reason: string | null;
+    warnings: string[];
+  }>;
 }
 
 function mapCandidateRow(row: any): TradingCostCandidateRecord {
@@ -544,6 +554,40 @@ export async function getTradingLandedCostManagementDataAction(
     existingSrpUsd: pricing.retailPrice,
   });
 
+  // Fetch prior operational cost confirmations / overrides for inline audit history
+  const { data: histRows } = await admin
+    .from("trading_product_history")
+    .select("id, change_type, before_value, after_value, reason, created_at, creator:profiles!created_by(full_name:display_name)")
+    .eq("product_id", productId)
+    .in("change_type", ["COST_CONFIRMATION", "COST_OVERRIDE"])
+    .order("created_at", { ascending: false })
+    .limit(15);
+
+  const rawHist =
+    histRows && histRows.length > 0
+      ? histRows
+      : (Array.isArray(priceAddInfo.trading_history) ? priceAddInfo.trading_history : []).filter((h: any) =>
+          ["COST_CONFIRMATION", "COST_OVERRIDE"].includes(h?.change_type)
+        );
+
+  const confirmationHistory = rawHist.map((h: any) => {
+    const before = h.before_value || {};
+    const after = h.after_value || {};
+    const prevRaw = before.effective_landed_cost ?? before.override_landed_cost ?? null;
+    const newRaw = after.effective_landed_cost ?? after.override_landed_cost ?? null;
+    const creatorObj = Array.isArray(h.creator) ? h.creator[0] : h.creator;
+    return {
+      id: String(h.id),
+      timestamp: String(h.created_at),
+      actor: String(after.confirmed_by_name || creatorObj?.full_name || "Admin"),
+      source: String(after.confirmed_landed_cost_source || (h.change_type === "COST_OVERRIDE" ? "LEGACY_OVERRIDE" : "CONFIRMED")),
+      previousCostUsd: prevRaw !== null && Number.isFinite(Number(prevRaw)) && Number(prevRaw) > 0 ? Number(prevRaw) : null,
+      newCostUsd: newRaw !== null && Number.isFinite(Number(newRaw)) && Number(newRaw) > 0 ? Number(newRaw) : null,
+      reason: h.reason ? String(h.reason) : after.reason ? String(after.reason) : null,
+      warnings: Array.isArray(after.warnings) ? after.warnings.map(String) : [],
+    };
+  });
+
   return {
     tableReady: settingsRes.tableReady && catalogRes.tableReady && candidatesTableReady,
     globalSettings,
@@ -565,6 +609,7 @@ export async function getTradingLandedCostManagementDataAction(
       srpUsd: pricing.retailPrice,
     },
     recommendedFromEffective,
+    confirmationHistory,
   };
 }
 
@@ -574,7 +619,8 @@ export async function getTradingLandedCostManagementDataAction(
 export interface ConfirmTradingOperationalCostInput {
   productId: string;
   method: OperationalConfirmationMethod;
-  reason: string;
+  /** Optional staff confirmation reason (KSN-LC-002-R2: never required, always audited when provided). */
+  reason?: string | null;
   /** Optimistic concurrency guard — prevents stale/duplicate confirmations */
   expectedPreviousEffectiveCostUsd?: number | null;
   /** For MANUAL_OPERATIONAL */
@@ -610,10 +656,8 @@ export async function confirmTradingOperationalLandedCostAction(
   const session = await verifyAdminSession();
   const { editorName } = await verifyCostWriteAuthorization(session.userId);
 
-  const reason = input.reason?.trim();
-  if (!reason || reason.length < 2) {
-    return { success: false, error: "운영 수입원가 확정 사유(Confirmation Reason)를 반드시 입력해 주세요." };
-  }
+  // KSN-LC-002-R2: Confirmation reason is optional; always trim or store null.
+  const reason = input.reason && input.reason.trim().length > 0 ? input.reason.trim() : null;
 
   const admin = createAdminClient();
   const { data: prod, error: prodErr } = await admin
@@ -662,6 +706,7 @@ export async function confirmTradingOperationalLandedCostAction(
   let snapshot: LandedCostCalculationResult | Record<string, any> | null = null;
   let usedCandidateId: string | null = null;
   let settingsVersionUsed: number | null = globalSettings.version;
+  let recordedWarnings: string[] = [];
 
   if (input.method === "CATALOG_ESTIMATE") {
     if (catalogRecord?.estimationMode === "MANUAL" && catalogRecord.manualLandedCostUsd && catalogRecord.manualLandedCostUsd > 0) {
@@ -678,14 +723,21 @@ export async function confirmTradingOperationalLandedCostAction(
         productOverrides: catalogRecord?.overrides || {},
         purpose: "CONFIRMED_OPERATIONAL",
       });
-      if (!calc.isReady || !calc.breakdown) {
+      // KSN-LC-002-R2 Owner Decision: CBM-based estimates (including provisional volume-only with weight/payload warnings)
+      // can be explicitly confirmed while recording non-blocking warnings & assumptions.
+      const effectiveBreakdown = calc.breakdown ?? calc.provisionalBreakdown;
+      if (!effectiveBreakdown || !Number.isFinite(effectiveBreakdown.landedCostPerUnitUsd) || effectiveBreakdown.landedCostPerUnitUsd <= 0) {
         return {
           success: false,
           error: `카탈로그 자동 계산을 확정할 수 없습니다: ${calc.issues.map((i) => i.message).join(" / ")}`,
         };
       }
-      confirmedCostUsd = calc.breakdown.landedCostPerUnitUsd;
-      snapshot = calc;
+      confirmedCostUsd = effectiveBreakdown.landedCostPerUnitUsd;
+      recordedWarnings = calc.issues.map((i) => `[${i.code}] ${i.message}`);
+      snapshot = {
+        ...calc,
+        confirmedWithProvisionalWarnings: Boolean(calc.isProvisional),
+      };
     }
   } else if (input.method === "SAVED_SIMULATION") {
     if (input.candidateId) {
@@ -702,6 +754,9 @@ export async function confirmTradingOperationalLandedCostAction(
       snapshot = cand.snapshot;
       settingsVersionUsed = cand.settings_version ?? globalSettings.version;
       usedCandidateId = cand.id;
+      if (Array.isArray(cand.snapshot?.issues)) {
+        recordedWarnings = cand.snapshot.issues.map((i: any) => `[${i.code}] ${i.message}`);
+      }
     } else if (input.simulationId) {
       const { data: sim } = await admin
         .from("pricing_calculations")
@@ -739,14 +794,19 @@ export async function confirmTradingOperationalLandedCostAction(
         allowMultiContainer: Boolean(ov.allowMultiContainer),
         purpose: "CONFIRMED_OPERATIONAL",
       });
-      if (!calc.isReady || !calc.breakdown) {
+      const effectiveBreakdown = calc.breakdown ?? calc.provisionalBreakdown;
+      if (!effectiveBreakdown || !Number.isFinite(effectiveBreakdown.landedCostPerUnitUsd) || effectiveBreakdown.landedCostPerUnitUsd <= 0) {
         return {
           success: false,
           error: `재계산 검증 실패: ${calc.issues.map((i) => i.message).join(" / ")}`,
         };
       }
-      confirmedCostUsd = calc.breakdown.landedCostPerUnitUsd;
-      snapshot = calc;
+      confirmedCostUsd = effectiveBreakdown.landedCostPerUnitUsd;
+      recordedWarnings = calc.issues.map((i) => `[${i.code}] ${i.message}`);
+      snapshot = {
+        ...calc,
+        confirmedWithProvisionalWarnings: Boolean(calc.isProvisional),
+      };
     } else {
       const calc = calculateExpressLandedCost({
         fobUnitCostUsd: fobUsd,
@@ -765,6 +825,7 @@ export async function confirmTradingOperationalLandedCostAction(
         };
       }
       confirmedCostUsd = calc.breakdown.landedCostPerUnitUsd;
+      recordedWarnings = calc.issues.map((i) => `[${i.code}] ${i.message}`);
       snapshot = calc;
     }
   } else if (input.method === "MANUAL_OPERATIONAL") {
@@ -816,6 +877,7 @@ export async function confirmTradingOperationalLandedCostAction(
     confirmed_by_name: editorName,
     confirmed_at: now,
     reason,
+    warnings: recordedWarnings,
     selling_prices_preserved: true,
   };
 
