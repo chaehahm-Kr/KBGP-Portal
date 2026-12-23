@@ -377,12 +377,10 @@ export function evaluateProvisionalStatus(
   }
 
   const reasons: string[] = [];
-  let hasBlockingError = !result.isReady;
-
+  if (result.capacity?.provisionalReason) {
+    reasons.push(result.capacity.provisionalReason);
+  }
   for (const issue of result.issues) {
-    if (issue.severity === "ERROR") {
-      hasBlockingError = true;
-    }
     if (
       issue.code === "CONTAINER_MAX_PAYLOAD_NOT_CONFIGURED" ||
       issue.code === "CARTON_WEIGHT_LESS_THAN_PACKAGES" ||
@@ -390,27 +388,18 @@ export function evaluateProvisionalStatus(
       issue.code === "INVALID_CARTON_WEIGHT" ||
       issue.code === "CARTON_CBM_MISMATCH"
     ) {
-      reasons.push(issue.message);
+      if (!reasons.includes(issue.message)) {
+        reasons.push(issue.message);
+      }
     }
   }
 
-  // Also respect any future provisional flag added by Agent 1's KSN-LC-001-R1 contract
-  const anyResult = result as any;
-  if (anyResult.isProvisional === true && reasons.length === 0) {
-    reasons.push("Provisional volume-only calculation — verify weight/payload before operational confirmation.");
-  }
-
-  const isProvisional = Boolean(anyResult.isProvisional) || reasons.length > 0;
-  const hasWeightInconsistency = result.issues.some(
-    (i) =>
-      i.code === "CARTON_WEIGHT_LESS_THAN_PACKAGES" ||
-      i.code === "MISSING_CARTON_WEIGHT" ||
-      i.code === "INVALID_CARTON_WEIGHT"
-  );
+  const isProvisional = Boolean(result.isProvisional) || reasons.length > 0;
+  const blocksOperationalConfirmation = !result.eligibleForOperationalConfirmation;
 
   return {
     isProvisional,
     reasons,
-    blocksOperationalConfirmation: hasBlockingError || hasWeightInconsistency,
+    blocksOperationalConfirmation,
   };
 }

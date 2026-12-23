@@ -178,6 +178,11 @@ describe("KSN-LC-002-R1 Independent Pricing Simulator", () => {
     const prov = evaluateProvisionalStatus(res);
     expect(prov.isProvisional).toBe(true);
     expect(prov.blocksOperationalConfirmation).toBe(true);
+    // Contract v1.1.0: volume-only provisional preview is available while operational confirmation stays blocked
+    expect(res.eligibleForOperationalConfirmation).toBe(false);
+    expect(res.provisionalBreakdown).not.toBeNull();
+    expect(res.provisionalBreakdown?.importQuantity).toBe(47360);
+    expect(res.provisionalBreakdown?.totalLogisticsCostUsd).toBe(9000);
   });
 
   it("retains manual partial Planned Import Quantity separately from Max Capacity", () => {

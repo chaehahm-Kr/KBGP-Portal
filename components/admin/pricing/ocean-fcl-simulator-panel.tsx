@@ -228,18 +228,20 @@ export function OceanFclSimulatorPanel({
   }, [oceanResult, snapshot, onOceanResultChange]);
 
   const activeResult = shippingMethod === "OCEAN_FCL" ? oceanResult : expressResult;
+  const displayBreakdown = activeResult?.breakdown ?? activeResult?.provisionalBreakdown ?? null;
+  const isProvisionalPreview = Boolean(!activeResult?.isReady && activeResult?.provisionalBreakdown);
   const provisional = useMemo(() => evaluateProvisionalStatus(activeResult), [activeResult]);
 
   const activePricing = useMemo(() => {
     return calculateTargetMarginPricing({
-      landedCostPerUnitUsd: activeResult?.isReady ? activeResult.breakdown?.landedCostPerUnitUsd ?? null : null,
+      landedCostPerUnitUsd: displayBreakdown?.landedCostPerUnitUsd ?? null,
       letustoTargetMarginPct: snapshot.letustoTargetMarginPct,
       retailerTargetMarginPct: snapshot.retailerTargetMarginPct,
       existingWholesaleUsd: snapshot.referenceCurrentWholesaleUsd,
       existingSrpUsd: snapshot.referenceCurrentSrpUsd,
     });
   }, [
-    activeResult,
+    displayBreakdown,
     snapshot.letustoTargetMarginPct,
     snapshot.retailerTargetMarginPct,
     snapshot.referenceCurrentWholesaleUsd,
@@ -361,9 +363,11 @@ export function OceanFclSimulatorPanel({
   };
 
   const cap = oceanResult.capacity;
-  const maxCapacityUnits = cap?.isValid ? cap.estimatedUnits : null;
+  const maxCapacityUnits = cap?.estimatedUnits ?? null;
   const plannedQtyEffective =
-    oceanResult.breakdown?.importQuantity ?? oceanResult.resolvedInputs.importQuantity.value ?? null;
+    (oceanResult.breakdown ?? oceanResult.provisionalBreakdown)?.importQuantity ??
+    oceanResult.resolvedInputs.importQuantity.value ??
+    null;
   const isManualQtyActive = snapshot.plannedImportQtyStr.trim().length > 0;
   const utilizationPct =
     maxCapacityUnits && plannedQtyEffective
@@ -924,27 +928,35 @@ export function OceanFclSimulatorPanel({
           </div>
         </div>
 
-        {activeResult?.isReady && activeResult.breakdown ? (
+        {displayBreakdown ? (
           <>
+            {isProvisionalPreview && (
+              <div
+                data-testid="provisional-preview-banner"
+                className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 font-semibold"
+              >
+                ⚠️ PROVISIONAL (Volume-Only Preview): 중량/적재한도 검증 오류가 있어 용적 기준 임시 시뮬레이션 결과만 표시합니다. 물류 스펙 수정 전에는 Trading 운영 원가 확정이 차단됩니다.
+              </div>
+            )}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div className="p-4 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800">
                 <div className="text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400">
                   Estimated Landed Cost / Unit {provisional.isProvisional ? "(PROVISIONAL)" : ""}
                 </div>
                 <div className="text-2xl font-black text-indigo-900 dark:text-indigo-100 mt-1" data-testid="sim-landed-cost-unit">
-                  ${activeResult.breakdown.landedCostPerUnitUsd.toFixed(2)}
+                  ${displayBreakdown.landedCostPerUnitUsd.toFixed(2)}
                 </div>
                 <div className="text-[10px] text-indigo-700/80 dark:text-indigo-300/80 mt-0.5">
-                  Exact: ${activeResult.breakdown.landedCostPerUnitUsd.toFixed(4)}
+                  Exact: ${displayBreakdown.landedCostPerUnitUsd.toFixed(4)}
                 </div>
               </div>
               <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
                 <div className="text-[10px] font-bold uppercase text-zinc-500">Import Cost / Unit</div>
                 <div className="text-2xl font-black text-zinc-900 dark:text-white mt-1">
-                  ${activeResult.breakdown.importCostPerUnitUsd.toFixed(2)}
+                  ${displayBreakdown.importCostPerUnitUsd.toFixed(2)}
                 </div>
                 <div className="text-[10px] text-zinc-500 mt-0.5">
-                  Freight ${activeResult.breakdown.logisticsPerUnitUsd.toFixed(2)} + Duty ${activeResult.breakdown.dutyPerUnitUsd.toFixed(2)}
+                  Freight ${displayBreakdown.logisticsPerUnitUsd.toFixed(2)} + Duty ${displayBreakdown.dutyPerUnitUsd.toFixed(2)}
                 </div>
               </div>
               <div className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
@@ -1012,50 +1024,50 @@ export function OceanFclSimulatorPanel({
                 </div>
                 <div className="flex justify-between">
                   <span className="text-zinc-500">FOB / Unit</span>
-                  <span className="font-mono font-bold">${activeResult.breakdown.fobUnitCostUsd.toFixed(2)}</span>
+                  <span className="font-mono font-bold">${displayBreakdown.fobUnitCostUsd.toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-zinc-500">Planned Import Quantity</span>
-                  <span className="font-mono font-bold">{activeResult.breakdown.importQuantity.toLocaleString()} EA</span>
+                  <span className="font-mono font-bold">{displayBreakdown.importQuantity.toLocaleString()} EA</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-zinc-500">Total Merchandise Cost</span>
-                  <span className="font-mono font-bold">${activeResult.breakdown.totalProductCostUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                  <span className="font-mono font-bold">${displayBreakdown.totalProductCostUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-zinc-500">Total Logistics Cost</span>
                   <span className="flex items-center gap-1.5">
-                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${sourceBadgeLabel(activeResult.resolvedInputs.logisticsCostPerContainerUsd?.source).cls}`}>
-                      {sourceBadgeLabel(activeResult.resolvedInputs.logisticsCostPerContainerUsd?.source).label}
+                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${sourceBadgeLabel(activeResult?.resolvedInputs.logisticsCostPerContainerUsd?.source).cls}`}>
+                      {sourceBadgeLabel(activeResult?.resolvedInputs.logisticsCostPerContainerUsd?.source).label}
                     </span>
-                    <span className="font-mono font-bold">${activeResult.breakdown.totalLogisticsCostUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                    <span className="font-mono font-bold">${displayBreakdown.totalLogisticsCostUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
                   </span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-zinc-500">Estimated Customs Value ({activeResult.dutyEstimationBasis})</span>
-                  <span className="font-mono">${activeResult.breakdown.estimatedCustomsValueUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                  <span className="text-zinc-500">Estimated Customs Value ({activeResult?.dutyEstimationBasis})</span>
+                  <span className="font-mono">${displayBreakdown.estimatedCustomsValueUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span className="text-zinc-500">Estimated Duty Total ({activeResult.resolvedInputs.dutyRatePct.value}%)</span>
+                  <span className="text-zinc-500">Estimated Duty Total ({activeResult?.resolvedInputs.dutyRatePct.value}%)</span>
                   <span className="flex items-center gap-1.5">
-                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${sourceBadgeLabel(activeResult.resolvedInputs.dutyRatePct.source).cls}`}>
-                      {sourceBadgeLabel(activeResult.resolvedInputs.dutyRatePct.source).label}
+                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${sourceBadgeLabel(activeResult?.resolvedInputs.dutyRatePct.source).cls}`}>
+                      {sourceBadgeLabel(activeResult?.resolvedInputs.dutyRatePct.source).label}
                     </span>
-                    <span className="font-mono font-bold">${activeResult.breakdown.estimatedDutyTotalUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                    <span className="font-mono font-bold">${displayBreakdown.estimatedDutyTotalUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-zinc-500">Other Import Costs</span>
-                  <span className="font-mono">${activeResult.breakdown.otherImportCostTotalUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                  <span className="font-mono">${displayBreakdown.otherImportCostTotalUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
                 </div>
                 <div className="flex justify-between pt-2 border-t border-zinc-100 dark:border-zinc-800 font-bold">
                   <span>Total Import Cost</span>
-                  <span className="font-mono">${activeResult.breakdown.totalImportCostUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
+                  <span className="font-mono">${displayBreakdown.totalImportCostUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })}</span>
                 </div>
                 <div className="flex justify-between font-black text-indigo-700 dark:text-indigo-300">
                   <span>Total Landed Cost</span>
                   <span className="font-mono">
-                    ${(activeResult.breakdown.totalProductCostUsd + activeResult.breakdown.totalImportCostUsd).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    ${(displayBreakdown.totalProductCostUsd + displayBreakdown.totalImportCostUsd).toLocaleString("en-US", { minimumFractionDigits: 2 })}
                   </span>
                 </div>
               </div>
@@ -1067,27 +1079,27 @@ export function OceanFclSimulatorPanel({
                   </div>
                   <div className="flex justify-between">
                     <span className="text-zinc-500">FOB / Unit</span>
-                    <span className="font-mono">${activeResult.breakdown.fobUnitCostUsd.toFixed(4)}</span>
+                    <span className="font-mono">${displayBreakdown.fobUnitCostUsd.toFixed(4)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-zinc-500">Logistics Cost / Unit</span>
-                    <span className="font-mono">${activeResult.breakdown.logisticsPerUnitUsd.toFixed(4)}</span>
+                    <span className="font-mono">${displayBreakdown.logisticsPerUnitUsd.toFixed(4)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-zinc-500">Estimated Duty / Unit</span>
-                    <span className="font-mono">${activeResult.breakdown.dutyPerUnitUsd.toFixed(4)}</span>
+                    <span className="font-mono">${displayBreakdown.dutyPerUnitUsd.toFixed(4)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-zinc-500">Other Import Cost / Unit</span>
-                    <span className="font-mono">${activeResult.breakdown.otherImportCostPerUnitUsd.toFixed(4)}</span>
+                    <span className="font-mono">${displayBreakdown.otherImportCostPerUnitUsd.toFixed(4)}</span>
                   </div>
                   <div className="flex justify-between pt-2 border-t border-zinc-100 dark:border-zinc-800 font-bold">
                     <span>Import Cost / Unit</span>
-                    <span className="font-mono">${activeResult.breakdown.importCostPerUnitUsd.toFixed(4)}</span>
+                    <span className="font-mono">${displayBreakdown.importCostPerUnitUsd.toFixed(4)}</span>
                   </div>
                   <div className="flex justify-between font-black text-indigo-700 dark:text-indigo-300">
                     <span>Landed Cost / Unit</span>
-                    <span className="font-mono">${activeResult.breakdown.landedCostPerUnitUsd.toFixed(4)}</span>
+                    <span className="font-mono">${displayBreakdown.landedCostPerUnitUsd.toFixed(4)}</span>
                   </div>
                 </div>
 
