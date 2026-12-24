@@ -61,7 +61,14 @@ import {
 } from "@/lib/compliance/v1-product-actions";
 import { stageLargeFiles } from "@/lib/files/stage-form-files";
 import { CatalogLandedCostSection } from "@/components/admin/products/catalog-landed-cost-section";
-import { computeCartonCbmFromDimensions, validateProductLogistics } from "@/lib/landed-cost-v1";
+import {
+  buildActiveLogisticsOverrideSummary,
+  computeCartonCbmFromDimensions,
+  formatMetricToImperial,
+  resolveEffectiveInputString,
+  resolveOverridePayloadNumber,
+  validateProductLogistics,
+} from "@/lib/landed-cost-v1";
 
 interface PendingImageFile {
   id: string;
@@ -811,31 +818,76 @@ export function ProductOverrideTabs({
 
   const isPriceTiersDirty = currentTiersNormalized !== initialTiersNormalized;
 
-  // Logistics overrides
-  const [ovItemWidth, setOvItemWidth] = useState(overrides.item_width?.toString() || "");
-  const [ovItemDepth, setOvItemDepth] = useState(overrides.item_depth?.toString() || "");
-  const [ovItemHeight, setOvItemHeight] = useState(overrides.item_height?.toString() || "");
-  const [ovItemWeight, setOvItemWeight] = useState(overrides.item_weight?.toString() || "");
+  // KSN-LC-001-R3: Effective Logistics Values (admin_overrides ?? master, preserving valid 0 & null)
+  const initEffItemWidth = resolveEffectiveInputString(overrides.item_width, product.item_width);
+  const initEffItemDepth = resolveEffectiveInputString(overrides.item_depth, product.item_depth);
+  const initEffItemHeight = resolveEffectiveInputString(overrides.item_height, product.item_height);
+  const initEffItemWeight = resolveEffectiveInputString(overrides.item_weight, product.item_weight);
 
-  const [ovPackageWidth, setOvPackageWidth] = useState(overrides.package_width?.toString() || "");
-  const [ovPackageDepth, setOvPackageDepth] = useState(overrides.package_depth?.toString() || "");
-  const [ovPackageHeight, setOvPackageHeight] = useState(overrides.package_height?.toString() || "");
-  const [ovPackageWeight, setOvPackageWeight] = useState(overrides.package_weight?.toString() || "");
+  const initEffPkgWidth = resolveEffectiveInputString(overrides.package_width, product.package_width);
+  const initEffPkgDepth = resolveEffectiveInputString(overrides.package_depth, product.package_depth);
+  const initEffPkgHeight = resolveEffectiveInputString(overrides.package_height, product.package_height);
+  const initEffPkgWeight = resolveEffectiveInputString(overrides.package_weight, product.package_weight);
+
+  const initEffCartonPackQty = resolveEffectiveInputString(overrides.carton_pack_qty, product.carton_pack_qty);
+  const initEffCartonWidth = resolveEffectiveInputString(overrides.carton_width, product.carton_width);
+  const initEffCartonDepth = resolveEffectiveInputString(overrides.carton_depth, product.carton_depth);
+  const initEffCartonHeight = resolveEffectiveInputString(overrides.carton_height, product.carton_height);
+  const initEffCartonWeight = resolveEffectiveInputString(overrides.carton_weight, product.carton_weight);
+  const initDerivedCartonCbm = computeCartonCbmFromDimensions(
+    initEffCartonWidth !== "" ? Number(initEffCartonWidth) : null,
+    initEffCartonDepth !== "" ? Number(initEffCartonDepth) : null,
+    initEffCartonHeight !== "" ? Number(initEffCartonHeight) : null
+  );
+  const initEffCartonCbm =
+    initDerivedCartonCbm !== null
+      ? initDerivedCartonCbm.toFixed(5)
+      : resolveEffectiveInputString(overrides.carton_cbm, product.carton_cbm);
+
+  const initEffPaletteCartonQty = resolveEffectiveInputString(overrides.palette_carton_qty, product.palette_carton_qty);
+  const initEffPaletteWidth = resolveEffectiveInputString(overrides.palette_width, product.palette_width);
+  const initEffPaletteDepth = resolveEffectiveInputString(overrides.palette_depth, product.palette_depth);
+  const initEffPaletteHeight = resolveEffectiveInputString(overrides.palette_height, product.palette_height);
+  const initEffPaletteWeight = resolveEffectiveInputString(overrides.palette_weight, product.palette_weight);
+
+  const initEffC20Qty = resolveEffectiveInputString(overrides.container_20ft_qty, product.container_20ft_qty);
+  const initEffC20Weight = resolveEffectiveInputString(overrides.container_20ft_weight, product.container_20ft_weight);
+  const initEffC20Cbm = resolveEffectiveInputString(overrides.container_20ft_cbm, product.container_20ft_cbm);
+
+  const initEffC40Qty = resolveEffectiveInputString(overrides.container_40ft_qty, (product.price_additional_info as any)?.container_40ft_qty);
+  const initEffC40Weight = resolveEffectiveInputString(overrides.container_40ft_weight, (product.price_additional_info as any)?.container_40ft_weight);
+  const initEffC40Cbm = resolveEffectiveInputString(overrides.container_40ft_cbm, (product.price_additional_info as any)?.container_40ft_cbm);
+
+  const initEffC40hqQty = resolveEffectiveInputString(overrides.container_40fthc_qty, product.container_40fthc_qty);
+  const initEffC40hqWeight = resolveEffectiveInputString(overrides.container_40fthc_weight, product.container_40fthc_weight);
+  const initEffC40hqCbm = resolveEffectiveInputString(overrides.container_40fthc_cbm, product.container_40fthc_cbm);
+
+  const [showLogisticsSourceInfo, setShowLogisticsSourceInfo] = useState(false);
+
+  const [ovItemWidth, setOvItemWidth] = useState(initEffItemWidth);
+  const [ovItemDepth, setOvItemDepth] = useState(initEffItemDepth);
+  const [ovItemHeight, setOvItemHeight] = useState(initEffItemHeight);
+  const [ovItemWeight, setOvItemWeight] = useState(initEffItemWeight);
+
+  const [ovPackageWidth, setOvPackageWidth] = useState(initEffPkgWidth);
+  const [ovPackageDepth, setOvPackageDepth] = useState(initEffPkgDepth);
+  const [ovPackageHeight, setOvPackageHeight] = useState(initEffPkgHeight);
+  const [ovPackageWeight, setOvPackageWeight] = useState(initEffPkgWeight);
 
   const [ovPackageWidthInch, setOvPackageWidthInch] = useState(
-    overrides.package_width ? (overrides.package_width * 0.393701).toFixed(2) : ""
+    formatMetricToImperial(initEffPkgWidth, 0.393701, 2)
   );
   const [ovPackageDepthInch, setOvPackageDepthInch] = useState(
-    overrides.package_depth ? (overrides.package_depth * 0.393701).toFixed(2) : ""
+    formatMetricToImperial(initEffPkgDepth, 0.393701, 2)
   );
   const [ovPackageHeightInch, setOvPackageHeightInch] = useState(
-    overrides.package_height ? (overrides.package_height * 0.393701).toFixed(2) : ""
+    formatMetricToImperial(initEffPkgHeight, 0.393701, 2)
   );
   const [ovPackageWeightLb, setOvPackageWeightLb] = useState(
-    overrides.package_weight ? (overrides.package_weight * 0.00220462).toFixed(3) : ""
+    formatMetricToImperial(initEffPkgWeight, 0.00220462, 3)
   );
   const [ovPackageWeightOz, setOvPackageWeightOz] = useState(
-    overrides.package_weight ? (overrides.package_weight * 0.035274).toFixed(2) : ""
+    formatMetricToImperial(initEffPkgWeight, 0.035274, 2)
   );
 
   const handleWidthCmChange = (val: string) => {
@@ -952,30 +1004,30 @@ export function ProductOverrideTabs({
     }
   };
 
-  const [ovCartonPackQty, setOvCartonPackQty] = useState(overrides.carton_pack_qty?.toString() || "");
-  const [ovCartonWidth, setOvCartonWidth] = useState(overrides.carton_width?.toString() || "");
-  const [ovCartonDepth, setOvCartonDepth] = useState(overrides.carton_depth?.toString() || "");
-  const [ovCartonHeight, setOvCartonHeight] = useState(overrides.carton_height?.toString() || "");
-  const [ovCartonWeight, setOvCartonWeight] = useState(overrides.carton_weight?.toString() || "");
-  const [ovCartonCbm, setOvCartonCbm] = useState(overrides.carton_cbm?.toString() || "");
+  const [ovCartonPackQty, setOvCartonPackQty] = useState(initEffCartonPackQty);
+  const [ovCartonWidth, setOvCartonWidth] = useState(initEffCartonWidth);
+  const [ovCartonDepth, setOvCartonDepth] = useState(initEffCartonDepth);
+  const [ovCartonHeight, setOvCartonHeight] = useState(initEffCartonHeight);
+  const [ovCartonWeight, setOvCartonWeight] = useState(initEffCartonWeight);
+  const [ovCartonCbm, setOvCartonCbm] = useState(initEffCartonCbm);
 
-  const [ovPaletteCartonQty, setOvPaletteCartonQty] = useState(overrides.palette_carton_qty?.toString() || "");
-  const [ovPaletteWidth, setOvPaletteWidth] = useState(overrides.palette_width?.toString() || "");
-  const [ovPaletteDepth, setOvPaletteDepth] = useState(overrides.palette_depth?.toString() || "");
-  const [ovPaletteHeight, setOvPaletteHeight] = useState(overrides.palette_height?.toString() || "");
-  const [ovPaletteWeight, setOvPaletteWeight] = useState(overrides.palette_weight?.toString() || "");
+  const [ovPaletteCartonQty, setOvPaletteCartonQty] = useState(initEffPaletteCartonQty);
+  const [ovPaletteWidth, setOvPaletteWidth] = useState(initEffPaletteWidth);
+  const [ovPaletteDepth, setOvPaletteDepth] = useState(initEffPaletteDepth);
+  const [ovPaletteHeight, setOvPaletteHeight] = useState(initEffPaletteHeight);
+  const [ovPaletteWeight, setOvPaletteWeight] = useState(initEffPaletteWeight);
 
-  const [ovC20Qty, setOvC20Qty] = useState(overrides.container_20ft_qty?.toString() || "");
-  const [ovC20Weight, setOvC20Weight] = useState(overrides.container_20ft_weight?.toString() || "");
-  const [ovC20Cbm, setOvC20Cbm] = useState(overrides.container_20ft_cbm?.toString() || "");
+  const [ovC20Qty, setOvC20Qty] = useState(initEffC20Qty);
+  const [ovC20Weight, setOvC20Weight] = useState(initEffC20Weight);
+  const [ovC20Cbm, setOvC20Cbm] = useState(initEffC20Cbm);
 
-  const [ovC40Qty, setOvC40Qty] = useState(overrides.container_40ft_qty?.toString() || (product.price_additional_info as any)?.container_40ft_qty?.toString() || "");
-  const [ovC40Weight, setOvC40Weight] = useState(overrides.container_40ft_weight?.toString() || (product.price_additional_info as any)?.container_40ft_weight?.toString() || "");
-  const [ovC40Cbm, setOvC40Cbm] = useState(overrides.container_40ft_cbm?.toString() || (product.price_additional_info as any)?.container_40ft_cbm?.toString() || "");
+  const [ovC40Qty, setOvC40Qty] = useState(initEffC40Qty);
+  const [ovC40Weight, setOvC40Weight] = useState(initEffC40Weight);
+  const [ovC40Cbm, setOvC40Cbm] = useState(initEffC40Cbm);
 
-  const [ovC40hqQty, setOvC40hqQty] = useState(overrides.container_40fthc_qty?.toString() || "");
-  const [ovC40hqWeight, setOvC40hqWeight] = useState(overrides.container_40fthc_weight?.toString() || "");
-  const [ovC40hqCbm, setOvC40hqCbm] = useState(overrides.container_40fthc_cbm?.toString() || "");
+  const [ovC40hqQty, setOvC40hqQty] = useState(initEffC40hqQty);
+  const [ovC40hqWeight, setOvC40hqWeight] = useState(initEffC40hqWeight);
+  const [ovC40hqCbm, setOvC40hqCbm] = useState(initEffC40hqCbm);
 
   const [categoryCompletion, setCategoryCompletion] = useState<CategoryCompletionStatus | CategoryCompletionResult | null>(initialCategoryCompletion);
   const [isLogisticsHelpOpen, setIsLogisticsHelpOpen] = useState(false);
@@ -1271,64 +1323,64 @@ export function ProductOverrideTabs({
   ]);
 
   const isLogisticsDirty = useMemo(() => {
-    if (ovItemWidth !== (overrides.item_width?.toString() || "")) return true;
-    if (ovItemDepth !== (overrides.item_depth?.toString() || "")) return true;
-    if (ovItemHeight !== (overrides.item_height?.toString() || "")) return true;
-    if (ovItemWeight !== (overrides.item_weight?.toString() || "")) return true;
-    if (ovPackageWidth !== (overrides.package_width?.toString() || "")) return true;
-    if (ovPackageDepth !== (overrides.package_depth?.toString() || "")) return true;
-    if (ovPackageHeight !== (overrides.package_height?.toString() || "")) return true;
-    if (ovPackageWeight !== (overrides.package_weight?.toString() || "")) return true;
-    if (ovCartonPackQty !== (overrides.carton_pack_qty?.toString() || "")) return true;
-    if (ovCartonWidth !== (overrides.carton_width?.toString() || "")) return true;
-    if (ovCartonDepth !== (overrides.carton_depth?.toString() || "")) return true;
-    if (ovCartonHeight !== (overrides.carton_height?.toString() || "")) return true;
-    if (ovCartonWeight !== (overrides.carton_weight?.toString() || "")) return true;
-    if (ovCartonCbm !== (overrides.carton_cbm?.toString() || "")) return true;
-    if (ovPaletteCartonQty !== (overrides.palette_carton_qty?.toString() || "")) return true;
-    if (ovPaletteWidth !== (overrides.palette_width?.toString() || "")) return true;
-    if (ovPaletteDepth !== (overrides.palette_depth?.toString() || "")) return true;
-    if (ovPaletteHeight !== (overrides.palette_height?.toString() || "")) return true;
-    if (ovPaletteWeight !== (overrides.palette_weight?.toString() || "")) return true;
-    if (ovC20Qty !== (overrides.container_20ft_qty?.toString() || "")) return true;
-    if (ovC20Weight !== (overrides.container_20ft_weight?.toString() || "")) return true;
-    if (ovC20Cbm !== (overrides.container_20ft_cbm?.toString() || "")) return true;
-    if (ovC40Qty !== (overrides.container_40ft_qty?.toString() || (product.price_additional_info as any)?.container_40ft_qty?.toString() || "")) return true;
-    if (ovC40Weight !== (overrides.container_40ft_weight?.toString() || (product.price_additional_info as any)?.container_40ft_weight?.toString() || "")) return true;
-    if (ovC40Cbm !== (overrides.container_40ft_cbm?.toString() || (product.price_additional_info as any)?.container_40ft_cbm?.toString() || "")) return true;
-    if (ovC40hqQty !== (overrides.container_40fthc_qty?.toString() || "")) return true;
-    if (ovC40hqWeight !== (overrides.container_40fthc_weight?.toString() || "")) return true;
-    if (ovC40hqCbm !== (overrides.container_40fthc_cbm?.toString() || "")) return true;
+    if (ovItemWidth !== initEffItemWidth) return true;
+    if (ovItemDepth !== initEffItemDepth) return true;
+    if (ovItemHeight !== initEffItemHeight) return true;
+    if (ovItemWeight !== initEffItemWeight) return true;
+    if (ovPackageWidth !== initEffPkgWidth) return true;
+    if (ovPackageDepth !== initEffPkgDepth) return true;
+    if (ovPackageHeight !== initEffPkgHeight) return true;
+    if (ovPackageWeight !== initEffPkgWeight) return true;
+    if (ovCartonPackQty !== initEffCartonPackQty) return true;
+    if (ovCartonWidth !== initEffCartonWidth) return true;
+    if (ovCartonDepth !== initEffCartonDepth) return true;
+    if (ovCartonHeight !== initEffCartonHeight) return true;
+    if (ovCartonWeight !== initEffCartonWeight) return true;
+    if (ovCartonCbm !== initEffCartonCbm) return true;
+    if (ovPaletteCartonQty !== initEffPaletteCartonQty) return true;
+    if (ovPaletteWidth !== initEffPaletteWidth) return true;
+    if (ovPaletteDepth !== initEffPaletteDepth) return true;
+    if (ovPaletteHeight !== initEffPaletteHeight) return true;
+    if (ovPaletteWeight !== initEffPaletteWeight) return true;
+    if (ovC20Qty !== initEffC20Qty) return true;
+    if (ovC20Weight !== initEffC20Weight) return true;
+    if (ovC20Cbm !== initEffC20Cbm) return true;
+    if (ovC40Qty !== initEffC40Qty) return true;
+    if (ovC40Weight !== initEffC40Weight) return true;
+    if (ovC40Cbm !== initEffC40Cbm) return true;
+    if (ovC40hqQty !== initEffC40hqQty) return true;
+    if (ovC40hqWeight !== initEffC40hqWeight) return true;
+    if (ovC40hqCbm !== initEffC40hqCbm) return true;
     return false;
   }, [
-    ovItemWidth, overrides.item_width,
-    ovItemDepth, overrides.item_depth,
-    ovItemHeight, overrides.item_height,
-    ovItemWeight, overrides.item_weight,
-    ovPackageWidth, overrides.package_width,
-    ovPackageDepth, overrides.package_depth,
-    ovPackageHeight, overrides.package_height,
-    ovPackageWeight, overrides.package_weight,
-    ovCartonPackQty, overrides.carton_pack_qty,
-    ovCartonWidth, overrides.carton_width,
-    ovCartonDepth, overrides.carton_depth,
-    ovCartonHeight, overrides.carton_height,
-    ovCartonWeight, overrides.carton_weight,
-    ovCartonCbm, overrides.carton_cbm,
-    ovPaletteCartonQty, overrides.palette_carton_qty,
-    ovPaletteWidth, overrides.palette_width,
-    ovPaletteDepth, overrides.palette_depth,
-    ovPaletteHeight, overrides.palette_height,
-    ovPaletteWeight, overrides.palette_weight,
-    ovC20Qty, overrides.container_20ft_qty,
-    ovC20Weight, overrides.container_20ft_weight,
-    ovC20Cbm, overrides.container_20ft_cbm,
-    ovC40Qty, overrides.container_40ft_qty, (product.price_additional_info as any)?.container_40ft_qty,
-    ovC40Weight, overrides.container_40ft_weight, (product.price_additional_info as any)?.container_40ft_weight,
-    ovC40Cbm, overrides.container_40ft_cbm, (product.price_additional_info as any)?.container_40ft_cbm,
-    ovC40hqQty, overrides.container_40fthc_qty,
-    ovC40hqWeight, overrides.container_40fthc_weight,
-    ovC40hqCbm, overrides.container_40fthc_cbm,
+    ovItemWidth, initEffItemWidth,
+    ovItemDepth, initEffItemDepth,
+    ovItemHeight, initEffItemHeight,
+    ovItemWeight, initEffItemWeight,
+    ovPackageWidth, initEffPkgWidth,
+    ovPackageDepth, initEffPkgDepth,
+    ovPackageHeight, initEffPkgHeight,
+    ovPackageWeight, initEffPkgWeight,
+    ovCartonPackQty, initEffCartonPackQty,
+    ovCartonWidth, initEffCartonWidth,
+    ovCartonDepth, initEffCartonDepth,
+    ovCartonHeight, initEffCartonHeight,
+    ovCartonWeight, initEffCartonWeight,
+    ovCartonCbm, initEffCartonCbm,
+    ovPaletteCartonQty, initEffPaletteCartonQty,
+    ovPaletteWidth, initEffPaletteWidth,
+    ovPaletteDepth, initEffPaletteDepth,
+    ovPaletteHeight, initEffPaletteHeight,
+    ovPaletteWeight, initEffPaletteWeight,
+    ovC20Qty, initEffC20Qty,
+    ovC20Weight, initEffC20Weight,
+    ovC20Cbm, initEffC20Cbm,
+    ovC40Qty, initEffC40Qty,
+    ovC40Weight, initEffC40Weight,
+    ovC40Cbm, initEffC40Cbm,
+    ovC40hqQty, initEffC40hqQty,
+    ovC40hqWeight, initEffC40hqWeight,
+    ovC40hqCbm, initEffC40hqCbm,
   ]);
 
   const isCurationDirty = useMemo(() => {
@@ -1466,22 +1518,24 @@ export function ProductOverrideTabs({
       payload["canonical_price_tiers"] = sortedUniqueTiers;
       payload["price_tiers"] = sortedUniqueTiers;
 
-      addNum("item_width", ovItemWidth);
-      addNum("item_depth", ovItemDepth);
-      addNum("item_height", ovItemHeight);
-      addNum("item_weight", ovItemWeight);
+      // KSN-LC-001-R3: Save only genuine overrides (never overwrite master data or create redundant overrides)
+      payload["item_width"] = resolveOverridePayloadNumber(ovItemWidth, product.item_width);
+      payload["item_depth"] = resolveOverridePayloadNumber(ovItemDepth, product.item_depth);
+      payload["item_height"] = resolveOverridePayloadNumber(ovItemHeight, product.item_height);
+      payload["item_weight"] = resolveOverridePayloadNumber(ovItemWeight, product.item_weight);
 
-      addNum("package_width", ovPackageWidth);
-      addNum("package_depth", ovPackageDepth);
-      addNum("package_height", ovPackageHeight);
-      addNum("package_weight", ovPackageWeight);
+      payload["package_width"] = resolveOverridePayloadNumber(ovPackageWidth, product.package_width);
+      payload["package_depth"] = resolveOverridePayloadNumber(ovPackageDepth, product.package_depth);
+      payload["package_height"] = resolveOverridePayloadNumber(ovPackageHeight, product.package_height);
+      payload["package_weight"] = resolveOverridePayloadNumber(ovPackageWeight, product.package_weight);
 
-      addNum("carton_pack_qty", ovCartonPackQty);
-      addNum("carton_width", ovCartonWidth);
-      addNum("carton_depth", ovCartonDepth);
-      addNum("carton_height", ovCartonHeight);
-      addNum("carton_weight", ovCartonWeight);
-      // KSN-LC-001-R2: Always persist dimension-consistent CBM without fabricating values on incomplete dimensions
+      payload["carton_pack_qty"] = resolveOverridePayloadNumber(ovCartonPackQty, product.carton_pack_qty);
+      payload["carton_width"] = resolveOverridePayloadNumber(ovCartonWidth, product.carton_width);
+      payload["carton_depth"] = resolveOverridePayloadNumber(ovCartonDepth, product.carton_depth);
+      payload["carton_height"] = resolveOverridePayloadNumber(ovCartonHeight, product.carton_height);
+      payload["carton_weight"] = resolveOverridePayloadNumber(ovCartonWeight, product.carton_weight);
+
+      // KSN-LC-001-R2/R3: Always persist dimension-consistent CBM without fabricating values on incomplete dimensions
       const effCartonW = ovCartonWidth.trim() !== "" ? parseFloat(ovCartonWidth) : Number(product.carton_width);
       const effCartonD = ovCartonDepth.trim() !== "" ? parseFloat(ovCartonDepth) : Number(product.carton_depth);
       const effCartonH = ovCartonHeight.trim() !== "" ? parseFloat(ovCartonHeight) : Number(product.carton_height);
@@ -1491,28 +1545,28 @@ export function ProductOverrideTabs({
         Number.isFinite(effCartonH) ? effCartonH : null
       );
       if (derivedCbmOnSave !== null) {
-        payload["carton_cbm"] = Number(derivedCbmOnSave.toFixed(6));
+        payload["carton_cbm"] = resolveOverridePayloadNumber(derivedCbmOnSave.toFixed(6), product.carton_cbm);
       } else {
-        addNum("carton_cbm", ovCartonCbm);
+        payload["carton_cbm"] = resolveOverridePayloadNumber(ovCartonCbm, product.carton_cbm);
       }
 
-      addNum("palette_carton_qty", ovPaletteCartonQty);
-      addNum("palette_width", ovPaletteWidth);
-      addNum("palette_depth", ovPaletteDepth);
-      addNum("palette_height", ovPaletteHeight);
-      addNum("palette_weight", ovPaletteWeight);
+      payload["palette_carton_qty"] = resolveOverridePayloadNumber(ovPaletteCartonQty, product.palette_carton_qty);
+      payload["palette_width"] = resolveOverridePayloadNumber(ovPaletteWidth, product.palette_width);
+      payload["palette_depth"] = resolveOverridePayloadNumber(ovPaletteDepth, product.palette_depth);
+      payload["palette_height"] = resolveOverridePayloadNumber(ovPaletteHeight, product.palette_height);
+      payload["palette_weight"] = resolveOverridePayloadNumber(ovPaletteWeight, product.palette_weight);
 
-      addNum("container_20ft_qty", ovC20Qty);
-      addNum("container_20ft_weight", ovC20Weight);
-      addNum("container_20ft_cbm", ovC20Cbm);
+      payload["container_20ft_qty"] = resolveOverridePayloadNumber(ovC20Qty, product.container_20ft_qty);
+      payload["container_20ft_weight"] = resolveOverridePayloadNumber(ovC20Weight, product.container_20ft_weight);
+      payload["container_20ft_cbm"] = resolveOverridePayloadNumber(ovC20Cbm, product.container_20ft_cbm);
 
-      addNum("container_40ft_qty", ovC40Qty);
-      addNum("container_40ft_weight", ovC40Weight);
-      addNum("container_40ft_cbm", ovC40Cbm);
+      payload["container_40ft_qty"] = resolveOverridePayloadNumber(ovC40Qty, (product.price_additional_info as any)?.container_40ft_qty);
+      payload["container_40ft_weight"] = resolveOverridePayloadNumber(ovC40Weight, (product.price_additional_info as any)?.container_40ft_weight);
+      payload["container_40ft_cbm"] = resolveOverridePayloadNumber(ovC40Cbm, (product.price_additional_info as any)?.container_40ft_cbm);
 
-      addNum("container_40fthc_qty", ovC40hqQty);
-      addNum("container_40fthc_weight", ovC40hqWeight);
-      addNum("container_40fthc_cbm", ovC40hqCbm);
+      payload["container_40fthc_qty"] = resolveOverridePayloadNumber(ovC40hqQty, product.container_40fthc_qty);
+      payload["container_40fthc_weight"] = resolveOverridePayloadNumber(ovC40hqWeight, product.container_40fthc_weight);
+      payload["container_40fthc_cbm"] = resolveOverridePayloadNumber(ovC40hqCbm, product.container_40fthc_cbm);
 
       await adminUpdateProductOverrides(product.id, payload);
       await updateProductSuppliers(product.id, selectedSupplierIds);
@@ -2887,6 +2941,82 @@ export function ProductOverrideTabs({
         {/* Logistics Tab */}
         {activeTab === "logistics" && (
           <div className="space-y-6">
+            {/* Compact On-Demand Source Info Popover Bar (KSN-LC-001-R3) */}
+            {(() => {
+              const activeOverrideRows = buildActiveLogisticsOverrideSummary([
+                { key: "item_width", label: "단품 가로", unit: "mm", overrideVal: overrides.item_width, masterVal: product.item_width },
+                { key: "item_depth", label: "단품 세로", unit: "mm", overrideVal: overrides.item_depth, masterVal: product.item_depth },
+                { key: "item_height", label: "단품 높이", unit: "mm", overrideVal: overrides.item_height, masterVal: product.item_height },
+                { key: "item_weight", label: "단품 중량", unit: "g", overrideVal: overrides.item_weight, masterVal: product.item_weight },
+                { key: "package_width", label: "패키지 가로", unit: "cm", overrideVal: overrides.package_width, masterVal: product.package_width },
+                { key: "package_depth", label: "패키지 세로", unit: "cm", overrideVal: overrides.package_depth, masterVal: product.package_depth },
+                { key: "package_height", label: "패키지 높이", unit: "cm", overrideVal: overrides.package_height, masterVal: product.package_height },
+                { key: "package_weight", label: "패키지 무게", unit: "g", overrideVal: overrides.package_weight, masterVal: product.package_weight },
+                { key: "carton_pack_qty", label: "카톤 입수량", unit: "개", overrideVal: overrides.carton_pack_qty, masterVal: product.carton_pack_qty },
+                { key: "carton_width", label: "카톤 가로", unit: "cm", overrideVal: overrides.carton_width, masterVal: product.carton_width },
+                { key: "carton_depth", label: "카톤 세로", unit: "cm", overrideVal: overrides.carton_depth, masterVal: product.carton_depth },
+                { key: "carton_height", label: "카톤 높이", unit: "cm", overrideVal: overrides.carton_height, masterVal: product.carton_height },
+                { key: "carton_weight", label: "카톤 중량", unit: "kg", overrideVal: overrides.carton_weight, masterVal: product.carton_weight },
+                { key: "carton_cbm", label: "카톤 CBM", unit: "CBM", overrideVal: overrides.carton_cbm, masterVal: product.carton_cbm },
+                { key: "palette_carton_qty", label: "팔레트 박스수량", unit: "박스", overrideVal: overrides.palette_carton_qty, masterVal: product.palette_carton_qty },
+                { key: "palette_width", label: "팔레트 가로", unit: "mm", overrideVal: overrides.palette_width, masterVal: product.palette_width },
+                { key: "palette_depth", label: "팔레트 세로", unit: "mm", overrideVal: overrides.palette_depth, masterVal: product.palette_depth },
+                { key: "palette_height", label: "팔레트 높이", unit: "mm", overrideVal: overrides.palette_height, masterVal: product.palette_height },
+                { key: "palette_weight", label: "팔레트 중량", unit: "kg", overrideVal: overrides.palette_weight, masterVal: product.palette_weight },
+              ]);
+              return (
+                <div className="relative flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowLogisticsSourceInfo((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer transition-colors"
+                  >
+                    <span>ⓘ</span>
+                    <span>값 출처 정보</span>
+                    {activeOverrideRows.length > 0 && (
+                      <span className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400">
+                        ({activeOverrideRows.length})
+                      </span>
+                    )}
+                  </button>
+                  {showLogisticsSourceInfo && (
+                    <div className="absolute right-0 top-9 z-30 w-80 sm:w-96 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-4 shadow-xl text-xs space-y-2.5">
+                      <div className="flex items-center justify-between border-b border-zinc-100 dark:border-zinc-800 pb-2">
+                        <span className="font-bold text-zinc-900 dark:text-white">현재 적용값 출처 정보</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowLogisticsSourceInfo(false)}
+                          className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                        화면에는 현재 유효한 적용값(어드민 수정값 우선, 미수정 시 등록 기준값)만 표시됩니다. 등록 기준 데이터는 보존됩니다.
+                      </p>
+                      {activeOverrideRows.length === 0 ? (
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 py-1">
+                          어드민 수정값이 적용된 물류 항목이 없습니다.
+                        </p>
+                      ) : (
+                        <div className="max-h-56 overflow-y-auto divide-y divide-zinc-100 dark:divide-zinc-800">
+                          {activeOverrideRows.map((row) => (
+                            <div key={row.key} className="py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-medium text-zinc-700 dark:text-zinc-300">{row.label}</span>
+                              <span className="font-mono text-zinc-900 dark:text-white">
+                                <strong>{row.effectiveValue}</strong>
+                                <span className="text-zinc-400 ml-1.5">(기준: {row.baseValue})</span>
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Item Spec Card */}
             <div className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 space-y-4">
               <div className="space-y-1.5 border-b border-zinc-100 pb-2.5 dark:border-zinc-800">
@@ -2904,30 +3034,26 @@ export function ProductOverrideTabs({
                   제품 자체의 실제 크기와 무게를 입력합니다. 튜브, 병, 용기 등 제품 본체 기준입니다.
                 </p>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 {/* Width */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">가로 (Width, mm)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.item_width || 0}</div>
-                  <input type="number" step="0.1" placeholder={product.item_width?.toString() || "0"} id="itemWidth-field" value={ovItemWidth} onChange={(e) => setOvItemWidth(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">가로 (Width, mm)</label>
+                  <input type="number" step="0.1" placeholder="0" id="itemWidth-field" value={ovItemWidth} onChange={(e) => setOvItemWidth(e.target.value)} className="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300" />
                 </div>
                 {/* Depth */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">세로 (Depth, mm)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.item_depth || 0}</div>
-                  <input type="number" step="0.1" placeholder={product.item_depth?.toString() || "0"} value={ovItemDepth} onChange={(e) => setOvItemDepth(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">세로 (Depth, mm)</label>
+                  <input type="number" step="0.1" placeholder="0" value={ovItemDepth} onChange={(e) => setOvItemDepth(e.target.value)} className="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300" />
                 </div>
                 {/* Height */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">높이 (Height, mm)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.item_height || 0}</div>
-                  <input type="number" step="0.1" placeholder={product.item_height?.toString() || "0"} value={ovItemHeight} onChange={(e) => setOvItemHeight(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">높이 (Height, mm)</label>
+                  <input type="number" step="0.1" placeholder="0" value={ovItemHeight} onChange={(e) => setOvItemHeight(e.target.value)} className="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300" />
                 </div>
                 {/* Weight */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">중량 (Weight, g)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.item_weight || 0}</div>
-                  <input type="number" step="0.1" placeholder={product.item_weight?.toString() || "0"} value={ovItemWeight} onChange={(e) => setOvItemWeight(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">중량 (Weight, g)</label>
+                  <input type="number" step="0.1" placeholder="0" value={ovItemWeight} onChange={(e) => setOvItemWeight(e.target.value)} className="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300" />
                 </div>
               </div>
             </div>
@@ -2948,149 +3074,138 @@ export function ProductOverrideTabs({
                   제품 1개의 최종 판매 포장 상태의 크기와 무게를 입력합니다. 단상자 등 판매용 포장은 포함하며, 택배·배송용 외부 박스는 포함하지 않습니다.
                 </p>
               </div>
-              <div className="grid gap-4 sm:grid-cols-2 text-xs">
+              <div className="grid gap-4 sm:grid-cols-2">
                 {/* Width */}
-                <div className="space-y-1.5 p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/20">
-                  <div className="flex justify-between items-center">
-                    <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                      가로 (Width, cm/inch) <span className="text-rose-500 dark:text-rose-400 font-bold ml-0.5">*</span>
-                    </label>
-                    <span className="text-[9px] text-zinc-400 font-mono">원본: {product.package_width || 0} cm</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-2 p-3.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/30 dark:bg-zinc-950/20">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">
+                    가로 (Width, cm / inch) <span className="text-rose-500 dark:text-rose-400 font-bold ml-0.5">*</span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <span className="text-[9px] text-zinc-400 font-semibold block">cm</span>
+                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium block mb-1">cm</span>
                       <input
                         type="number"
                         step="0.1"
-                        placeholder={product.package_width?.toString() || "0.0"}
-                        id="packageWidth-field" value={ovPackageWidth}
+                        placeholder="0.0"
+                        id="packageWidth-field"
+                        value={ovPackageWidth}
                         onChange={(e) => handleWidthCmChange(e.target.value)}
-                        className="mt-0.5 block w-full rounded border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-900 outline-none focus:border-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white"
+                        className="block w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300"
                       />
                     </div>
                     <div>
-                      <span className="text-[9px] text-zinc-450 dark:text-zinc-500 font-semibold block">inch (자동)</span>
+                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium block mb-1">inch (자동)</span>
                       <input
                         type="number"
                         step="0.01"
-                        placeholder={product.package_width ? (product.package_width * 0.393701).toFixed(2) : "0.00"}
+                        placeholder="0.00"
                         value={ovPackageWidthInch}
                         onChange={(e) => handleWidthInchChange(e.target.value)}
-                        className="mt-0.5 block w-full rounded border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-900 outline-none focus:border-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white"
+                        className="block w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300"
                       />
                     </div>
                   </div>
                 </div>
 
                 {/* Depth */}
-                <div className="space-y-1.5 p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/20">
-                  <div className="flex justify-between items-center">
-                    <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                      세로 (Depth, cm/inch) <span className="text-rose-500 dark:text-rose-400 font-bold ml-0.5">*</span>
-                    </label>
-                    <span className="text-[9px] text-zinc-400 font-mono">원본: {product.package_depth || 0} cm</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-2 p-3.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/30 dark:bg-zinc-950/20">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">
+                    세로 (Depth, cm / inch) <span className="text-rose-500 dark:text-rose-400 font-bold ml-0.5">*</span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <span className="text-[9px] text-zinc-400 font-semibold block">cm</span>
+                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium block mb-1">cm</span>
                       <input
                         type="number"
                         step="0.1"
-                        placeholder={product.package_depth?.toString() || "0.0"}
+                        placeholder="0.0"
                         value={ovPackageDepth}
                         onChange={(e) => handleDepthCmChange(e.target.value)}
-                        className="mt-0.5 block w-full rounded border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-900 outline-none focus:border-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white"
+                        className="block w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300"
                       />
                     </div>
                     <div>
-                      <span className="text-[9px] text-zinc-455 dark:text-zinc-500 font-semibold block">inch (자동)</span>
+                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium block mb-1">inch (자동)</span>
                       <input
                         type="number"
                         step="0.01"
-                        placeholder={product.package_depth ? (product.package_depth * 0.393701).toFixed(2) : "0.00"}
+                        placeholder="0.00"
                         value={ovPackageDepthInch}
                         onChange={(e) => handleDepthInchChange(e.target.value)}
-                        className="mt-0.5 block w-full rounded border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-900 outline-none focus:border-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white"
+                        className="block w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300"
                       />
                     </div>
                   </div>
                 </div>
 
                 {/* Height */}
-                <div className="space-y-1.5 p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/20">
-                  <div className="flex justify-between items-center">
-                    <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                      높이 (Height, cm/inch) <span className="text-rose-500 dark:text-rose-400 font-bold ml-0.5">*</span>
-                    </label>
-                    <span className="text-[9px] text-zinc-400 font-mono">원본: {product.package_height || 0} cm</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-2 p-3.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/30 dark:bg-zinc-950/20">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">
+                    높이 (Height, cm / inch) <span className="text-rose-500 dark:text-rose-400 font-bold ml-0.5">*</span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <span className="text-[9px] text-zinc-400 font-semibold block">cm</span>
+                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium block mb-1">cm</span>
                       <input
                         type="number"
                         step="0.1"
-                        placeholder={product.package_height?.toString() || "0.0"}
+                        placeholder="0.0"
                         value={ovPackageHeight}
                         onChange={(e) => handleHeightCmChange(e.target.value)}
-                        className="mt-0.5 block w-full rounded border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-900 outline-none focus:border-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white"
+                        className="block w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300"
                       />
                     </div>
                     <div>
-                      <span className="text-[9px] text-zinc-455 dark:text-zinc-500 font-semibold block">inch (자동)</span>
+                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium block mb-1">inch (자동)</span>
                       <input
                         type="number"
                         step="0.01"
-                        placeholder={product.package_height ? (product.package_height * 0.393701).toFixed(2) : "0.00"}
+                        placeholder="0.00"
                         value={ovPackageHeightInch}
                         onChange={(e) => handleHeightInchChange(e.target.value)}
-                        className="mt-0.5 block w-full rounded border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-900 outline-none focus:border-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white"
+                        className="block w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300"
                       />
                     </div>
                   </div>
                 </div>
 
                 {/* Weight */}
-                <div className="space-y-1.5 p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/20">
-                  <div className="flex justify-between items-center">
-                    <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                      무게 (Weight, g/lb/oz) <span className="text-rose-500 dark:text-rose-400 font-bold ml-0.5">*</span>
-                    </label>
-                    <span className="text-[9px] text-zinc-400 font-mono">원본: {product.package_weight || 0} g</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
+                <div className="space-y-2 p-3.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/30 dark:bg-zinc-950/20">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">
+                    무게 (Weight, g / lb / oz) <span className="text-rose-500 dark:text-rose-400 font-bold ml-0.5">*</span>
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
                     <div>
-                      <span className="text-[9px] text-zinc-400 font-semibold block">g</span>
+                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium block mb-1">g</span>
                       <input
                         type="number"
                         step="0.1"
-                        placeholder={product.package_weight?.toString() || "0.0"}
+                        placeholder="0.0"
                         value={ovPackageWeight}
                         onChange={(e) => handleWeightGChange(e.target.value)}
-                        className="mt-0.5 block w-full rounded border border-zinc-300 bg-white px-1.5 py-1 text-[11px] text-zinc-900 outline-none focus:border-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white"
+                        className="block w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300"
                       />
                     </div>
                     <div>
-                      <span className="text-[9px] text-zinc-450 dark:text-zinc-500 font-semibold block">lb (자동)</span>
+                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium block mb-1">lb (자동)</span>
                       <input
                         type="number"
                         step="0.001"
-                        placeholder={product.package_weight ? (product.package_weight * 0.00220462).toFixed(3) : "0.000"}
+                        placeholder="0.000"
                         value={ovPackageWeightLb}
                         onChange={(e) => handleWeightLbChange(e.target.value)}
-                        className="mt-0.5 block w-full rounded border border-zinc-300 bg-white px-1.5 py-1 text-[11px] text-zinc-900 outline-none focus:border-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white"
+                        className="block w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300"
                       />
                     </div>
                     <div>
-                      <span className="text-[9px] text-zinc-455 dark:text-zinc-500 font-semibold block">oz (자동)</span>
+                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium block mb-1">oz (자동)</span>
                       <input
                         type="number"
                         step="0.01"
-                        placeholder={product.package_weight ? (product.package_weight * 0.035274).toFixed(2) : "0.00"}
+                        placeholder="0.00"
                         value={ovPackageWeightOz}
                         onChange={(e) => handleWeightOzChange(e.target.value)}
-                        className="mt-0.5 block w-full rounded border border-zinc-300 bg-white px-1.5 py-1 text-[11px] text-zinc-900 outline-none focus:border-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white"
+                        className="block w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300"
                       />
                     </div>
                   </div>
@@ -3127,28 +3242,26 @@ export function ProductOverrideTabs({
                   여러 개의 단품 판매 패키지를 담아 보관·운송하는 카톤의 입수 수량, 크기와 총중량을 입력합니다.
                 </p>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 text-xs">
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
                 {/* Qty */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">입수량 (Qty, 개)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.carton_pack_qty !== undefined && product.carton_pack_qty !== null ? product.carton_pack_qty : "-"}</div>
-                  <input type="number" placeholder={product.carton_pack_qty !== undefined && product.carton_pack_qty !== null ? product.carton_pack_qty.toString() : "예: 24"} id="cartonPackQty-field" value={ovCartonPackQty} onChange={(e) => setOvCartonPackQty(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">입수량 (Qty, 개)</label>
+                  <input type="number" placeholder="예: 24" id="cartonPackQty-field" value={ovCartonPackQty} onChange={(e) => setOvCartonPackQty(e.target.value)} className="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300" />
                 </div>
                 {/* Width */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">가로 (Width, cm)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.carton_width || 0}</div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">가로 (Width, cm)</label>
                   <input
                     type="number"
                     step="0.1"
-                    placeholder={product.carton_width?.toString() || "0"}
+                    placeholder="0"
                     value={ovCartonWidth}
                     onChange={(e) => {
                       const nextW = e.target.value;
                       setOvCartonWidth(nextW);
-                      const w = nextW.trim() !== "" ? parseFloat(nextW) : Number(product.carton_width);
-                      const d = ovCartonDepth.trim() !== "" ? parseFloat(ovCartonDepth) : Number(product.carton_depth);
-                      const h = ovCartonHeight.trim() !== "" ? parseFloat(ovCartonHeight) : Number(product.carton_height);
+                      const w = nextW.trim() !== "" ? parseFloat(nextW) : NaN;
+                      const d = ovCartonDepth.trim() !== "" ? parseFloat(ovCartonDepth) : NaN;
+                      const h = ovCartonHeight.trim() !== "" ? parseFloat(ovCartonHeight) : NaN;
                       const cbm = computeCartonCbmFromDimensions(
                         Number.isFinite(w) ? w : null,
                         Number.isFinite(d) ? d : null,
@@ -3156,24 +3269,23 @@ export function ProductOverrideTabs({
                       );
                       setOvCartonCbm(cbm !== null ? cbm.toFixed(5) : "");
                     }}
-                    className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none"
+                    className="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300"
                   />
                 </div>
                 {/* Depth */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">세로 (Depth, cm)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.carton_depth || 0}</div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">세로 (Depth, cm)</label>
                   <input
                     type="number"
                     step="0.1"
-                    placeholder={product.carton_depth?.toString() || "0"}
+                    placeholder="0"
                     value={ovCartonDepth}
                     onChange={(e) => {
                       const nextD = e.target.value;
                       setOvCartonDepth(nextD);
-                      const w = ovCartonWidth.trim() !== "" ? parseFloat(ovCartonWidth) : Number(product.carton_width);
-                      const d = nextD.trim() !== "" ? parseFloat(nextD) : Number(product.carton_depth);
-                      const h = ovCartonHeight.trim() !== "" ? parseFloat(ovCartonHeight) : Number(product.carton_height);
+                      const w = ovCartonWidth.trim() !== "" ? parseFloat(ovCartonWidth) : NaN;
+                      const d = nextD.trim() !== "" ? parseFloat(nextD) : NaN;
+                      const h = ovCartonHeight.trim() !== "" ? parseFloat(ovCartonHeight) : NaN;
                       const cbm = computeCartonCbmFromDimensions(
                         Number.isFinite(w) ? w : null,
                         Number.isFinite(d) ? d : null,
@@ -3181,24 +3293,23 @@ export function ProductOverrideTabs({
                       );
                       setOvCartonCbm(cbm !== null ? cbm.toFixed(5) : "");
                     }}
-                    className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none"
+                    className="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300"
                   />
                 </div>
                 {/* Height */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">높이 (Height, cm)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.carton_height || 0}</div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">높이 (Height, cm)</label>
                   <input
                     type="number"
                     step="0.1"
-                    placeholder={product.carton_height?.toString() || "0"}
+                    placeholder="0"
                     value={ovCartonHeight}
                     onChange={(e) => {
                       const nextH = e.target.value;
                       setOvCartonHeight(nextH);
-                      const w = ovCartonWidth.trim() !== "" ? parseFloat(ovCartonWidth) : Number(product.carton_width);
-                      const d = ovCartonDepth.trim() !== "" ? parseFloat(ovCartonDepth) : Number(product.carton_depth);
-                      const h = nextH.trim() !== "" ? parseFloat(nextH) : Number(product.carton_height);
+                      const w = ovCartonWidth.trim() !== "" ? parseFloat(ovCartonWidth) : NaN;
+                      const d = ovCartonDepth.trim() !== "" ? parseFloat(ovCartonDepth) : NaN;
+                      const h = nextH.trim() !== "" ? parseFloat(nextH) : NaN;
                       const cbm = computeCartonCbmFromDimensions(
                         Number.isFinite(w) ? w : null,
                         Number.isFinite(d) ? d : null,
@@ -3206,20 +3317,18 @@ export function ProductOverrideTabs({
                       );
                       setOvCartonCbm(cbm !== null ? cbm.toFixed(5) : "");
                     }}
-                    className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none"
+                    className="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300"
                   />
                 </div>
                 {/* Weight */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">중량 (Weight, kg)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.carton_weight || 0}</div>
-                  <input type="number" step="0.1" placeholder={product.carton_weight?.toString() || "0"} value={ovCartonWeight} onChange={(e) => setOvCartonWeight(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">중량 (Weight, kg)</label>
+                  <input type="number" step="0.1" placeholder="0" value={ovCartonWeight} onChange={(e) => setOvCartonWeight(e.target.value)} className="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300" />
                 </div>
                 {/* CBM (Auto-recalculated from W × D × H / 1,000,000) */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">부피 (CBM, 자동계산)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.carton_cbm || 0}</div>
-                  <input type="number" step="0.00001" readOnly placeholder={product.carton_cbm?.toString() || "자동계산"} value={ovCartonCbm} className="w-full rounded border border-zinc-200 bg-zinc-50 p-1.5 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 outline-none font-mono" title="가로 × 세로 × 높이(cm) ÷ 1,000,000 자동 계산" />
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">부피 (CBM, 자동)</label>
+                  <input type="number" step="0.00001" readOnly placeholder="자동계산" value={ovCartonCbm} className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-2.5 py-2 text-sm font-semibold text-zinc-900 dark:text-zinc-100 outline-none font-mono" title="가로 × 세로 × 높이(cm) ÷ 1,000,000 자동 계산" />
                 </div>
               </div>
             </div>
@@ -3251,36 +3360,31 @@ export function ProductOverrideTabs({
                   여러 마스터 카톤을 팔레트에 적재한 최종 출고 상태의 정보를 입력합니다. 팔레트 자체를 포함한 전체 크기, 총중량, 적재 카톤 수를 기준으로 합니다.
                 </p>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-4 text-xs">
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
                 {/* Qty */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">박스수량 (Cartons)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.palette_carton_qty || 0}</div>
-                  <input type="number" placeholder={product.palette_carton_qty?.toString() || "0"} value={ovPaletteCartonQty} onChange={(e) => setOvPaletteCartonQty(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">박스수량 (Cartons)</label>
+                  <input type="number" placeholder="0" value={ovPaletteCartonQty} onChange={(e) => setOvPaletteCartonQty(e.target.value)} className="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300" />
                 </div>
                 {/* Width */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">가로 (Width, mm)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.palette_width || 0}</div>
-                  <input type="number" placeholder={product.palette_width?.toString() || "0"} value={ovPaletteWidth} onChange={(e) => setOvPaletteWidth(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">가로 (Width, mm)</label>
+                  <input type="number" placeholder="0" value={ovPaletteWidth} onChange={(e) => setOvPaletteWidth(e.target.value)} className="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300" />
                 </div>
                 {/* Depth */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">세로 (Depth, mm)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.palette_depth || 0}</div>
-                  <input type="number" placeholder={product.palette_depth?.toString() || "0"} value={ovPaletteDepth} onChange={(e) => setOvPaletteDepth(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">세로 (Depth, mm)</label>
+                  <input type="number" placeholder="0" value={ovPaletteDepth} onChange={(e) => setOvPaletteDepth(e.target.value)} className="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300" />
                 </div>
                 {/* Height */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">높이 (Height, mm)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.palette_height || 0}</div>
-                  <input type="number" placeholder={product.palette_height?.toString() || "0"} value={ovPaletteHeight} onChange={(e) => setOvPaletteHeight(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">높이 (Height, mm)</label>
+                  <input type="number" placeholder="0" value={ovPaletteHeight} onChange={(e) => setOvPaletteHeight(e.target.value)} className="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300" />
                 </div>
                 {/* Weight */}
-                <div className="space-y-1">
-                  <label className="font-bold text-zinc-600 dark:text-zinc-455 block">중량 (Weight, kg)</label>
-                  <div className="p-1 rounded bg-zinc-50 text-[10px] text-zinc-400 dark:bg-zinc-950/20 font-mono text-center">원본: {product.palette_weight || 0}</div>
-                  <input type="number" placeholder={product.palette_weight?.toString() || "0"} value={ovPaletteWeight} onChange={(e) => setOvPaletteWeight(e.target.value)} className="w-full rounded border border-zinc-200 p-1.5 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white outline-none" />
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 block">중량 (Weight, kg)</label>
+                  <input type="number" placeholder="0" value={ovPaletteWeight} onChange={(e) => setOvPaletteWeight(e.target.value)} className="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 outline-none focus:border-zinc-900 dark:focus:border-zinc-300" />
                 </div>
               </div>
             </div>
@@ -3439,40 +3543,40 @@ export function ProductOverrideTabs({
                     </div>
                   </div>
 
-                  {/* Overrides Input */}
+                  {/* Effective Saved Values Input */}
                   <div className="space-y-2 mt-4 pt-3 border-t border-zinc-200 dark:border-zinc-850">
-                    <p className="text-[10px] font-bold text-zinc-500">어드민 적용 정보 (저장 가능):</p>
-                    <div className="grid grid-cols-3 gap-1.5">
+                    <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">저장된 컨테이너 적재값:</p>
+                    <div className="grid grid-cols-3 gap-2">
                       <div>
-                        <label className="block text-[9px] text-zinc-500 mb-0.5">수량(카톤)</label>
+                        <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">수량(카톤)</label>
                         <input
                           type="number"
                           value={ovC20Qty}
                           onChange={(e) => setOvC20Qty(e.target.value)}
                           placeholder="0"
-                          className="block w-full text-center rounded border border-zinc-300 py-1 text-xs text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
+                          className="block w-full text-center rounded-md border border-zinc-300 py-1.5 text-sm font-medium text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
                         />
                       </div>
                       <div>
-                        <label className="block text-[9px] text-zinc-500 mb-0.5">중량(kg)</label>
+                        <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">중량(kg)</label>
                         <input
                           type="number"
                           step="0.01"
                           value={ovC20Weight}
                           onChange={(e) => setOvC20Weight(e.target.value)}
                           placeholder="0.00"
-                          className="block w-full text-center rounded border border-zinc-300 py-1 text-xs text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
+                          className="block w-full text-center rounded-md border border-zinc-300 py-1.5 text-sm font-medium text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
                         />
                       </div>
                       <div>
-                        <label className="block text-[9px] text-zinc-500 mb-0.5">총 CBM</label>
+                        <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">총 CBM</label>
                         <input
                           type="number"
                           step="0.001"
                           value={ovC20Cbm}
                           onChange={(e) => setOvC20Cbm(e.target.value)}
                           placeholder="0.000"
-                          className="block w-full text-center rounded border border-zinc-300 py-1 text-xs text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
+                          className="block w-full text-center rounded-md border border-zinc-300 py-1.5 text-sm font-medium text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
                         />
                       </div>
                     </div>
@@ -3532,40 +3636,40 @@ export function ProductOverrideTabs({
                     </div>
                   </div>
 
-                  {/* Overrides Input */}
+                  {/* Effective Saved Values Input */}
                   <div className="space-y-2 mt-4 pt-3 border-t border-zinc-200 dark:border-zinc-850">
-                    <p className="text-[10px] font-bold text-zinc-500">어드민 적용 정보 (저장 가능):</p>
-                    <div className="grid grid-cols-3 gap-1.5">
+                    <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">저장된 컨테이너 적재값:</p>
+                    <div className="grid grid-cols-3 gap-2">
                       <div>
-                        <label className="block text-[9px] text-zinc-500 mb-0.5">수량(카톤)</label>
+                        <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">수량(카톤)</label>
                         <input
                           type="number"
                           value={ovC40Qty}
                           onChange={(e) => setOvC40Qty(e.target.value)}
                           placeholder="0"
-                          className="block w-full text-center rounded border border-zinc-300 py-1 text-xs text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
+                          className="block w-full text-center rounded-md border border-zinc-300 py-1.5 text-sm font-medium text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
                         />
                       </div>
                       <div>
-                        <label className="block text-[9px] text-zinc-500 mb-0.5">중량(kg)</label>
+                        <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">중량(kg)</label>
                         <input
                           type="number"
                           step="0.01"
                           value={ovC40Weight}
                           onChange={(e) => setOvC40Weight(e.target.value)}
                           placeholder="0.00"
-                          className="block w-full text-center rounded border border-zinc-300 py-1 text-xs text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
+                          className="block w-full text-center rounded-md border border-zinc-300 py-1.5 text-sm font-medium text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
                         />
                       </div>
                       <div>
-                        <label className="block text-[9px] text-zinc-500 mb-0.5">총 CBM</label>
+                        <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">총 CBM</label>
                         <input
                           type="number"
                           step="0.001"
                           value={ovC40Cbm}
                           onChange={(e) => setOvC40Cbm(e.target.value)}
                           placeholder="0.000"
-                          className="block w-full text-center rounded border border-zinc-300 py-1 text-xs text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
+                          className="block w-full text-center rounded-md border border-zinc-300 py-1.5 text-sm font-medium text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
                         />
                       </div>
                     </div>
@@ -3625,40 +3729,40 @@ export function ProductOverrideTabs({
                     </div>
                   </div>
 
-                  {/* Overrides Input */}
+                  {/* Effective Saved Values Input */}
                   <div className="space-y-2 mt-4 pt-3 border-t border-zinc-200 dark:border-zinc-850">
-                    <p className="text-[10px] font-bold text-zinc-500">어드민 적용 정보 (저장 가능):</p>
-                    <div className="grid grid-cols-3 gap-1.5">
+                    <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">저장된 컨테이너 적재값:</p>
+                    <div className="grid grid-cols-3 gap-2">
                       <div>
-                        <label className="block text-[9px] text-zinc-500 mb-0.5">수량(카톤)</label>
+                        <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">수량(카톤)</label>
                         <input
                           type="number"
                           value={ovC40hqQty}
                           onChange={(e) => setOvC40hqQty(e.target.value)}
                           placeholder="0"
-                          className="block w-full text-center rounded border border-zinc-300 py-1 text-xs text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
+                          className="block w-full text-center rounded-md border border-zinc-300 py-1.5 text-sm font-medium text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
                         />
                       </div>
                       <div>
-                        <label className="block text-[9px] text-zinc-500 mb-0.5">중량(kg)</label>
+                        <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">중량(kg)</label>
                         <input
                           type="number"
                           step="0.01"
                           value={ovC40hqWeight}
                           onChange={(e) => setOvC40hqWeight(e.target.value)}
                           placeholder="0.00"
-                          className="block w-full text-center rounded border border-zinc-300 py-1 text-xs text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
+                          className="block w-full text-center rounded-md border border-zinc-300 py-1.5 text-sm font-medium text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
                         />
                       </div>
                       <div>
-                        <label className="block text-[9px] text-zinc-500 mb-0.5">총 CBM</label>
+                        <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">총 CBM</label>
                         <input
                           type="number"
                           step="0.001"
                           value={ovC40hqCbm}
                           onChange={(e) => setOvC40hqCbm(e.target.value)}
                           placeholder="0.000"
-                          className="block w-full text-center rounded border border-zinc-300 py-1 text-xs text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
+                          className="block w-full text-center rounded-md border border-zinc-300 py-1.5 text-sm font-medium text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-white focus:outline-none focus:border-indigo-500"
                         />
                       </div>
                     </div>
